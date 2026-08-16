@@ -299,7 +299,7 @@ export default function WeatherPage() {
                   title="Windy Weather Map"
                   width="100%"
                   height="100%"
-                  src={weather.windy_embed_url || `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=kt&zoom=9&overlay=wind&product=ecmwf&level=surface&lat=${weather.location?.lat || 43.5081}&lon=${weather.location?.lng || 16.4402}&detailLat=${weather.location?.lat || 43.5081}&detailLon=${weather.location?.lng || 16.4402}&metricGust=kt&detail=true`}
+                  src={weather.windy_embed_url || `https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=kt&zoom=9&overlay=wind&product=ecmwf&level=surface&lat=${weather.location?.lat || 38.8300}&lon=${weather.location?.lng || 20.7150}&detailLat=${weather.location?.lat || 38.8300}&detailLon=${weather.location?.lng || 20.7150}&metricGust=kt&detail=true`}
                   frameBorder="0"
                   className="w-full h-full"
                 ></iframe>

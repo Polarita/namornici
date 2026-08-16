@@ -56,6 +56,8 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
   const [voyageTo, setVoyageTo] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [logbookLoading, setLogbookLoading] = useState(false);
+  const [shareModalUrl, setShareModalUrl] = useState<string | null>(null);
+  const [copiedToClipboard, setCopiedToClipboard] = useState(false);
 
   const [mounted, setMounted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -367,11 +369,45 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
     downloadExportFile(`/api/v1/export/csv/${selectedLogbookId}`, `logbook_${selectedLogbookId}.csv`);
   };
 
+  const copyToClipboard = (text: string) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+    } else {
+      fallbackCopyText(text);
+    }
+  };
+
+  const fallbackCopyText = (text: string) => {
+    const textArea = document.createElement('textarea');
+    textArea.value = text;
+    textArea.style.position = 'fixed';
+    textArea.style.left = '-999999px';
+    textArea.style.top = '-999999px';
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    try {
+      document.execCommand('copy');
+    } catch (err) {
+      console.error('Fallback copy failed', err);
+    }
+    textArea.remove();
+  };
+
+  const getTailscaleShareUrl = (logbookId: string) => {
+    if (typeof window === 'undefined') return '';
+    const port = window.location.port ? `:${window.location.port}` : '';
+    const protocol = window.location.protocol;
+    const tailscaleIp = process.env.NEXT_PUBLIC_TAILSCALE_IP || '100.115.0.40';
+    return `${protocol}//${tailscaleIp}${port}/public/logbook/${logbookId}`;
+  };
+
   const handleShareLogbook = () => {
     if (typeof window === 'undefined' || !selectedLogbookId) return;
-    const shareUrl = `${window.location.origin}/public/logbook/${selectedLogbookId}`;
-    navigator.clipboard.writeText(shareUrl);
-    alert(`Odkaz pro veřejné sledování plavby byl zkopírován do schránky:\n${shareUrl}`);
+    const shareUrl = getTailscaleShareUrl(selectedLogbookId);
+    copyToClipboard(shareUrl);
+    setShareModalUrl(shareUrl);
+    setCopiedToClipboard(true);
   };
 
   // Hydration state
@@ -875,6 +911,76 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
           </div>
         )}
       </main>
+
+      {/* Share Link Modal */}
+      {shareModalUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="bg-slate-900 border border-slate-700/80 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative">
+            <button
+              onClick={() => setShareModalUrl(null)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white text-xl font-bold transition"
+            >
+              ✕
+            </button>
+
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-emerald-500/20 text-emerald-400 rounded-xl border border-emerald-500/30 text-2xl">
+                🔗
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  Veřejné sdílení plavby
+                  <span className="text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded-full font-mono">Tailscale IP</span>
+                </h3>
+                <p className="text-xs text-slate-400">Odkaz přes Tailscale sítě pro sledování trasy v reálném čase</p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Tailscale Odkaz na lodní deník (100.115.0.40)
+                </label>
+              </div>
+              <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
+                <input
+                  type="text"
+                  readOnly
+                  value={shareModalUrl}
+                  className="bg-transparent text-sm text-emerald-300 font-mono flex-1 outline-none px-2 select-all"
+                  onClick={(e) => (e.target as HTMLInputElement).select()}
+                />
+                <button
+                  onClick={() => {
+                    copyToClipboard(shareModalUrl);
+                    setCopiedToClipboard(true);
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1 shadow shrink-0"
+                >
+                  {copiedToClipboard ? '✅ Zkopírováno' : '📋 Zkopírovat'}
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-3 flex flex-col sm:flex-row justify-between items-center gap-3 border-t border-slate-800">
+              <a
+                href={shareModalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-blue-400 hover:text-blue-300 underline font-medium flex items-center gap-1"
+              >
+                🚀 Otevřít odkaz v novém okně ↗
+              </a>
+              <button
+                onClick={() => setShareModalUrl(null)}
+                className="w-full sm:w-auto px-5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition"
+              >
+                Zavřít
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,10 +1,10 @@
 # ⛵ Námořní Lodní Deník & Njořðr AI (Logbook)
 
-Inteligentní námořní lodní deník a systém pro správy plaveb s umělou inteligencí **Njořðr AI** (Gemini 3.6 Flash High).
+Inteligentní námořní lodní deník a systém pro správy plaveb s umělou inteligencí **Njořðr AI** (Gemini 3.7 Flash High).
 
 ---
 
-## 👑 Njořðr AI (Gemini 3.6 Flash High)
+## 👑 Njořðr AI (Gemini 3.7 Flash High)
 
 Njořðr je AI vládce a správce plavby. Zajišťuje kompletní analýzu a organizaci plavebních podkladů:
 
@@ -23,7 +23,7 @@ Njořðr je AI vládce a správce plavby. Zajišťuje kompletní analýzu a orga
 
 ## 🛠️ Architektura a Spuštění
 
-- **Backend:** FastAPI (Python 3.10+, SQLAlchemy, SQLite, Gemini 3.6 Flash High API)
+- **Backend:** FastAPI (Python 3.10+, SQLAlchemy, SQLite, Gemini 3.7 Flash High API)
 - **Frontend:** Next.js 14 (React, TailwindCSS, Progressive Web App / PWA)
 - **Služby:** Systemd user services (`logbook-backend.service`, `logbook-frontend.service`)
 

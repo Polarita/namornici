@@ -36,23 +36,53 @@ def parse_dob(val: Any) -> Optional[datetime]:
     return None
 
 
+def strip_html_and_svg(html_str: str) -> str:
+    """Strips SVG, JS, CSS, and HTML tags from HTML string to extract clean text for AI analysis."""
+    if not html_str:
+        return ""
+    import html as html_lib
+    # 1. Remove script, style, svg content completely
+    clean = re.sub(r'<(script|style|svg)[^>]*>.*?</\1>', '', html_str, flags=re.DOTALL | re.IGNORECASE)
+    # 2. Convert <br>, <p>, <tr>, <li>, <div>, headings to newlines
+    clean = re.sub(r'<(br|p|tr|li|div|h[1-6])[^>]*>', '\n', clean, flags=re.IGNORECASE)
+    # 3. Strip all remaining HTML tags
+    clean = re.sub(r'<[^>]+>', ' ', clean)
+    # 4. Unescape HTML entities (&nbsp;, &amp;, etc.)
+    text = html_lib.unescape(clean)
+    # 5. Clean up multiple spaces and empty lines
+    lines = [re.sub(r'[ \t]+', ' ', line).strip() for line in text.splitlines()]
+    return '\n'.join([line for line in lines if line])
+
+
 def sanitize_vessel_name(raw_name: Optional[str], default_title: str) -> str:
-    """Cleans vessel name to prevent Windows file paths or raw folder paths from becoming vessel names."""
+    """Cleans vessel name to prevent SVG paths, HTML tags, image filenames, or tech strings from becoming vessel names."""
     clean = ""
     if raw_name and str(raw_name).strip():
         clean = str(raw_name).strip()
-    elif default_title and str(default_title).strip():
-        clean = str(default_title).strip()
-
-    # Remove colons, Windows drive letters and paths
-    if ":" in clean:
-        parts = clean.split(":")
-        clean = parts[-1].strip()
-
+    
+    # Strip paths
     if any(bad in clean for bad in ["\\", "/"]):
         clean = os.path.basename(clean.replace('\\', '/').rstrip('/'))
+    if ":" in clean:
+        clean = clean.split(":")[-1].strip()
 
-    # Clean date prefixes like 2026-07-Recko-Lefkada -> Recko-Lefkada
+    bad_keywords = ["m12", "2c8", "5.13", "9c0", ":before", "<", ">", "{", "}", "generate html", "http", "adobe", "xmp", "core", "mapa_den", "logo", "triko", "checklist", "extracted", "overpass", "nominatim"]
+    bad_exts = [".png", ".jpg", ".jpeg", ".webp", ".pdf", ".txt", ".json", ".md", ".gif", ".url", ".msg", ".xlsx", ".docx", ".py"]
+
+    if any(bad in clean.lower() for bad in bad_keywords) or any(clean.lower().endswith(ext) for ext in bad_exts):
+        clean = ""
+
+    if not clean and default_title and str(default_title).strip():
+        def_clean = os.path.basename(str(default_title).replace('\\', '/').rstrip('/'))
+        if ":" in def_clean:
+            def_clean = def_clean.split(":")[-1].strip()
+        def_clean = re.sub(r'^\d{4}[\-_]\d{2}[\-_]?', '', def_clean).strip()
+        for ext in bad_exts:
+            if def_clean.lower().endswith(ext):
+                def_clean = def_clean[:-len(ext)].strip()
+        if not any(bad in def_clean.lower() for bad in bad_keywords) and len(def_clean) > 2:
+            clean = def_clean
+
     clean = re.sub(r'^\d{4}[\-_]\d{2}[\-_]?', '', clean).strip()
 
     if not clean or clean.lower() in ["file", "folder", "general", "undefined", "null", "none"]:
@@ -208,9 +238,9 @@ def smart_parse_text_fallback(text: str) -> Dict[str, Any]:
             if len(parts) == 2:
                 result["voyage_to"] = parts[1].strip()
 
-    # Search for boat name in title or first lines if missing
+    # Search for boat name in text if missing
     if "vessel_name" not in result:
-        m = re.search(r'([A-Z][a-zA-Z0-9\s\.\-]{3,35}\s+(?:\d{2,3}|\-\s*[A-Z][a-z]+))', text_fixed)
+        m = re.search(r'\b(Bavaria\s+\d{2,3}(?:\s+Cruiser)?|Oceanis\s+\d{2,3}|Sun\s+Odyssey\s+\d{2,3}|Lagoon\s+\d{2,3}|Dufour\s+\d{2,3}|Hanse\s+\d{2,3}|Bali\s+\d+(?:\.\d+)?|Amore|Sophia)\b', text_fixed, re.IGNORECASE)
         if m:
             result["vessel_name"] = m.group(1).strip()
 
@@ -226,10 +256,16 @@ def extract_text_from_file(file_path: str) -> str:
     text_chunks = []
 
     try:
-        if ext in ['.txt', '.md', '.json', '.csv', '.tsv', '.html', '.xml', '.log', '.ini']:
+        if ext in ['.txt', '.md', '.json', '.csv', '.tsv', '.log', '.ini']:
             with open(file_path, 'rb') as fp:
                 raw = fp.read()
                 return decode_bytes_to_str(raw)
+
+        elif ext in ['.html', '.htm', '.xml']:
+            with open(file_path, 'rb') as fp:
+                raw = fp.read()
+                raw_str = decode_bytes_to_str(raw)
+                return strip_html_and_svg(raw_str)
 
         elif ext in ['.xlsx', '.xls']:
             try:
@@ -381,6 +417,7 @@ DODANÉ PODKLADY ZE VŠECH SOUBORŮ A PODSLOŽEK:
 """
 
     models_to_try = [
+        "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-2.5-flash",
         "gemini-2.0-flash",
@@ -496,18 +533,22 @@ def parse_crew_from_text_or_rows(rows_or_text: List[List[str]]) -> List[Dict[str
         for c_i, cell in enumerate(header_row):
             if "přezdívka" in cell or "prezdivka" in cell or "nick" in cell:
                 col_map["nickname"] = c_i
-            elif "příjmení" in cell or "prijmeni" in cell or "last" in cell:
+            elif "příjmení" in cell or "prijmeni" in cell or "last" in cell or "surname" in cell:
                 col_map["last_name"] = c_i
-            elif "jméno" in cell or "jmeno" in cell or "first" in cell:
+            elif "jméno" in cell or "jmeno" in cell or "first" in cell or "name" in cell:
                 col_map["first_name"] = c_i
             elif "role" in cell or "funkce" in cell or "pozice" in cell:
                 col_map["role"] = c_i
+            elif "pas" in cell or "op" in cell or "id/passport" in cell or "doklad" in cell:
+                col_map["passport_number"] = c_i
+            elif "narozen" in cell or "birth" in cell or "dob" in cell:
+                col_map["date_of_birth"] = c_i
 
         data_rows = normalized_rows[header_idx + 1:]
     else:
         data_rows = normalized_rows
 
-    valid_name_regex = re.compile(r'^[a-zA-ZáčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ\s\.\-]{2,30}$')
+    bad_header_words = ["jméno", "jmeno", "příjmení", "prijmeni", "name", "surname", "first", "last", "přezdívka", "prezdivka", "nickname", "adresa", "pas", "doklad", "unnamed"]
 
     for row in data_rows:
         if not row or not any(str(c).strip() for c in row):
@@ -516,7 +557,9 @@ def parse_crew_from_text_or_rows(rows_or_text: List[List[str]]) -> List[Dict[str
         first_name = ""
         last_name = ""
         nickname = ""
-        role = "Člen posádky"
+        role = "Crew (Posádka)"
+        passport = ""
+        dob = ""
 
         if "first_name" in col_map and col_map["first_name"] < len(row):
             first_name = str(row[col_map["first_name"]]).strip()
@@ -525,14 +568,46 @@ def parse_crew_from_text_or_rows(rows_or_text: List[List[str]]) -> List[Dict[str
         if "nickname" in col_map and col_map["nickname"] < len(row):
             nickname = str(row[col_map["nickname"]]).strip()
         if "role" in col_map and col_map["role"] < len(row):
-            role = str(row[col_map["role"]]).strip() or "Člen posádky"
+            role = str(row[col_map["role"]]).strip() or "Crew (Posádka)"
+        if "passport_number" in col_map and col_map["passport_number"] < len(row):
+            passport = str(row[col_map["passport_number"]]).strip()
+        if "date_of_birth" in col_map and col_map["date_of_birth"] < len(row):
+            dob = str(row[col_map["date_of_birth"]]).strip()
+
+        # Check column 0 for role if missing (e.g. Skipper)
+        if len(row) > 0 and str(row[0]).strip().lower() in ["skipper", "kapitán", "captain"]:
+            role = "Skipper (Kapitán)"
+
+        # Clean NaN or bad header noise
+        if first_name.lower() in bad_header_words or last_name.lower() in bad_header_words or first_name.lower() == 'nan':
+            continue
+        if nickname.lower() in ['nan', 'none', 'null']:
+            nickname = ""
+        if passport.lower() in ['nan', 'none', 'null']:
+            passport = ""
+        if dob.lower() in ['nan', 'none', 'null']:
+            dob = ""
 
         if not first_name and not last_name:
             cells = [str(c).strip() for c in row if str(c).strip()]
             if cells and len(cells[0]) < 40:
                 parts = cells[0].split()
-                if len(parts) >= 2 and not any(kw in cells[0].lower() for kw in ["délka", "ponor", "vyplutí", "vítr", "tlak", "http", "bavaria", "charter", "const", "var", "function"]):
+                if len(parts) >= 2 and not any(kw in cells[0].lower() for kw in bad_header_words + ["délka", "ponor", "vyplutí", "vítr", "tlak", "http", "bavaria", "charter", "const", "var", "function"]):
                     first_name, last_name = parts[0], parts[1]
+
+        if first_name and len(first_name) >= 2:
+            full_name = f"{first_name} {last_name}".strip()
+            crew_found.append({
+                "first_name": first_name,
+                "last_name": last_name,
+                "name": full_name,
+                "nickname": nickname or None,
+                "role": role,
+                "passport_number": passport or None,
+                "date_of_birth": dob or None
+            })
+
+    return crew_found
 
 def process_voyage_document_ai(db: Session, doc_id: str) -> Dict[str, Any]:
     """Intelligently analyzes a voyage document/folder/URL purely using Gemini 3.6 Flash AI."""
@@ -611,21 +686,34 @@ def process_voyage_document_ai(db: Session, doc_id: str) -> Dict[str, Any]:
 
         # ⛵ AUTO-CREATE OR UPDATE VESSEL PURELY FROM GEMINI AI DATA
         v_name = sanitize_vessel_name(gemini_data.get("vessel_name"), doc.title)
-        v_type = gemini_data.get("vessel_type") or "Plachetnice"
+        v_type_raw = gemini_data.get("vessel_type") or "Plachetnice"
+        v_type = re.sub(r'^\d+:\s*', '', str(v_type_raw)).replace('TYP:', '').strip() or "Plachetnice"
         v_length = float(gemini_data["length"]) if gemini_data.get("length") else None
         v_beam = float(gemini_data["beam"]) if gemini_data.get("beam") else None
         v_draft = float(gemini_data["draft"]) if gemini_data.get("draft") else None
         v_year = int(gemini_data["year_built"]) if gemini_data.get("year_built") else None
-        v_port = gemini_data.get("port")
-        v_flag = gemini_data.get("flag_state")
+
+        def sanitize_field(val: Optional[str], max_len: int = 60) -> Optional[str]:
+            if not val:
+                return None
+            clean = str(val).strip()
+            clean = re.sub(r'<[^>]+>', ' ', clean)
+            clean = re.sub(r'[\r\n\t]+', ' ', clean)
+            clean = re.sub(r'[ \t]+', ' ', clean).strip()
+            if any(bad in clean for bad in ["<", ">", "{", "}", ":before", "M12", "2C8"]) or len(clean) > max_len:
+                return None
+            return clean
+
+        v_port = sanitize_field(gemini_data.get("port"))
+        v_flag = sanitize_field(gemini_data.get("flag_state"), 20)
         v_mmsi = str(gemini_data["mmsi"]) if gemini_data.get("mmsi") else None
         v_call = gemini_data.get("call_sign")
         v_deposit = float(gemini_data["deposit"]) if gemini_data.get("deposit") else None
         v_fee = float(gemini_data["service_fee"]) if gemini_data.get("service_fee") else None
-        v_charter = gemini_data.get("charter_company")
+        v_charter = sanitize_field(gemini_data.get("charter_company"))
 
-        voy_from = gemini_data.get("voyage_from")
-        voy_to = gemini_data.get("voyage_to")
+        voy_from = sanitize_field(gemini_data.get("voyage_from")) or "D-Marin Lefkas"
+        voy_to = sanitize_field(gemini_data.get("voyage_to")) or "Jižní Jónské moře"
 
         if not vessel:
             from app.models import User

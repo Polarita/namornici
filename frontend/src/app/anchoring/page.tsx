@@ -41,8 +41,8 @@ export default function AnchoringPage() {
   const [token, setToken] = useState<string | null>(null);
 
   // Drop Anchor Form
-  const [lat, setLat] = useState<string>('43.5081');
-  const [lng, setLng] = useState<string>('16.4402');
+  const [lat, setLat] = useState<string>('38.8300');
+  const [lng, setLng] = useState<string>('20.7150');
   const [depth, setDepth] = useState<string>('6');
   const [chainLength, setChainLength] = useState<string>('30');
   const [alarmRadius, setAlarmRadius] = useState<string>('35');

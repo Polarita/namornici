@@ -301,7 +301,7 @@ function NewLogbookEntryForm() {
                   max="90"
                   value={latitude}
                   onChange={(e) => setLatitude(e.target.value)}
-                  placeholder="Např. 43.5081"
+                  placeholder="Např. 38.8300"
                   className="w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-lg text-slate-100 focus:outline-none focus:border-blue-500 text-sm"
                 />
               </div>

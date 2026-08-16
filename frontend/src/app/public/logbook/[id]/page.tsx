@@ -172,7 +172,7 @@ export default function PublicLogbookViewPage() {
 
     const initialCenter: [number, number] = track.length > 0 
       ? [track[track.length - 1].longitude, track[track.length - 1].latitude]
-      : [16.4402, 43.5081];
+      : [20.7150, 38.8300];
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
@@ -341,7 +341,9 @@ export default function PublicLogbookViewPage() {
 
                       {/* Info grid */}
                       <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-500 bg-white/[0.01] border border-white/[0.03] p-2 rounded">
-                        <div>📍 Pozice: <span className="text-slate-300 font-mono-custom">{entry.latitude.toFixed(4)}°N, {entry.longitude.toFixed(4)}°E</span></div>
+                        {entry.latitude !== null && entry.latitude !== undefined && entry.longitude !== null && entry.longitude !== undefined && (
+                          <div>📍 Pozice: <span className="text-slate-300 font-mono-custom">{Number(entry.latitude).toFixed(4)}°N, {Number(entry.longitude).toFixed(4)}°E</span></div>
+                        )}
                         {entry.speed !== null && (
                           <div>🚀 Rychlost: <span className="text-slate-300 font-mono-custom">{entry.speed} kn</span></div>
                         )}

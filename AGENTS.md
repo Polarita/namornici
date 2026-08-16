@@ -34,7 +34,7 @@ Kdykoliv obdržíš pokyn: **"Spusť hodinový zápis do lodního deníku"**, pr
   (Použij User-Agent: `LogbookNjororAgent/1.0`).
 * Zkontroluj, zda je loď v marině, přístavu, zátoce nebo na otevřeném moři.
 
-### 6. Sestavení zápisu (Gemini 3.5 Flash)
+### 6. Sestavení zápisu (Gemini 3.7 Flash)
 * Zformuj profesionální kapitánský zápis v češtině (2 až 4 věty).
 * **STRIKTNÍ PRAVIDLA PRO JEDNOTKY (KLASICKÉ ANGLICKÉ / NÁMOŘNÍ MÍRY PRVNÍ + METRICKÉ V ZÁVORCE):**
   1. **Rychlost lodi:** Uzle a v závorce km/h -> `kn (km/h)`, např. `6.8 kn (12.6 km/h)`

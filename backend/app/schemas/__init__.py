@@ -132,20 +132,20 @@ class LogEntryResponse(BaseModel):
     id: UUID
     logbook_id: UUID
     timestamp: datetime
-    latitude: Optional[float]
-    longitude: Optional[float]
-    course: Optional[float]
-    speed: Optional[float]
-    wind_direction: Optional[float]
-    wind_speed: Optional[float]
-    pressure: Optional[float]
-    visibility: Optional[float]
-    sea_state: Optional[str]
-    notes: Optional[str]
-    ai_comment: Optional[str]
-    category: Optional[str]
-    is_locked: bool
-    created_at: datetime
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    course: Optional[float] = None
+    speed: Optional[float] = None
+    wind_direction: Optional[float] = None
+    wind_speed: Optional[float] = None
+    pressure: Optional[float] = None
+    visibility: Optional[float] = None
+    sea_state: Optional[str] = None
+    notes: Optional[str] = None
+    ai_comment: Optional[str] = None
+    category: Optional[str] = "navigation"
+    is_locked: Optional[bool] = False
+    created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True

@@ -54,6 +54,9 @@ async def get_weather(
     if str(vessel.owner_id) != str(current_user.id):
         raise HTTPException(status_code=403, detail="Not authorized to access this vessel's weather")
 
+    lat = None
+    lng = None
+
     # Get latest GPS point
     gps_result = db.execute(
         select(GpsPoint)
@@ -62,10 +65,31 @@ async def get_weather(
         .limit(1)
     )
     latest_point = gps_result.scalar_one_or_none()
+    if latest_point:
+        lat = latest_point.latitude
+        lng = latest_point.longitude
 
-    # Use latest coordinates or default to Split, Croatia
-    lat = latest_point.latitude if latest_point else 43.5081
-    lng = latest_point.longitude if latest_point else 16.4402
+    # If no GPS point, check latest LogEntry with valid position
+    if lat is None or lng is None:
+        from app.models import LogEntry, Logbook
+        entry_result = db.execute(
+            select(LogEntry)
+            .join(Logbook, LogEntry.logbook_id == Logbook.id)
+            .where(Logbook.vessel_id == str(vessel_id))
+            .where(LogEntry.latitude.isnot(None))
+            .where(LogEntry.longitude.isnot(None))
+            .order_by(LogEntry.timestamp.desc())
+            .limit(1)
+        )
+        latest_entry = entry_result.scalar_one_or_none()
+        if latest_entry:
+            lat = latest_entry.latitude
+            lng = latest_entry.longitude
+
+    # Default to Lefkada, Greece (D-Marin Lefkas)
+    if lat is None or lng is None:
+        lat = 38.8300
+        lng = 20.7150
 
     try:
         url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lng}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m,cloud_cover&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m,precipitation&forecast_days=2"

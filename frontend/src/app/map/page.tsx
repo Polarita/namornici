@@ -130,8 +130,8 @@ export default function MapPage() {
 
   // Modal form states for manual entry
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [newPointLat, setNewPointLat] = useState<number>(43.5081);
-  const [newPointLng, setNewPointLng] = useState<number>(16.4402);
+  const [newPointLat, setNewPointLat] = useState<number>(38.8300);
+  const [newPointLng, setNewPointLng] = useState<number>(20.7150);
   const [newPointSpeed, setNewPointSpeed] = useState<string>('5.0');
   const [newPointCourse, setNewPointCourse] = useState<string>('180');
   const [newPointTime, setNewPointTime] = useState<string>('');
@@ -263,8 +263,8 @@ export default function MapPage() {
   useEffect(() => {
     if (typeof window === 'undefined' || !mapContainerRef.current) return;
 
-    // Default Split, Croatia coords if no points loaded yet
-    const initialCenter: [number, number] = [16.4402, 43.5081];
+    // Default Lefkada, Greece coords if no points loaded yet
+    const initialCenter: [number, number] = [20.7150, 38.8300];
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
@@ -801,7 +801,7 @@ export default function MapPage() {
             </div>
             <div className="flex-1 bg-slate-950">
               <iframe 
-                src={`https://embed.windy.com/embed2.html?lat=${track[track.length - 1]?.latitude || 43.5081}&lon=${track[track.length - 1]?.longitude || 16.4402}&zoom=6&level=surface&overlay=wind&menu=&message=true&marker=true&calendar=now&pressure=true&type=map&location=coordinates&detail=true&metricWind=default&metricTemp=default`}
+                src={`https://embed.windy.com/embed2.html?lat=${track[track.length - 1]?.latitude || 38.8300}&lon=${track[track.length - 1]?.longitude || 20.7150}&zoom=8&level=surface&overlay=wind&menu=&message=true&marker=true&calendar=now&pressure=true&type=map&location=coordinates&detail=true&metricWind=default&metricTemp=default`}
                 width="100%"
                 height="100%"
                 frameBorder="0"

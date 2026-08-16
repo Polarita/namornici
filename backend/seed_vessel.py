@@ -28,7 +28,7 @@ def seed():
             vessel_id = str(uuid.uuid4())
             cursor.execute(
                 "INSERT INTO vessels (id, owner_id, name, imo, mmsi, call_sign, port, vessel_type, length, beam, draft, year_built, flag_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (vessel_id, user_id, "Wendyho Loď", "9912345", "270123456", "OL1234", "Split", "Sailing Yacht", 14.5, 4.25, 2.10, 2022, "CZ", datetime.utcnow().isoformat())
+                (vessel_id, user_id, "Wendyho Loď", "9912345", "270123456", "OL1234", "Lefkas Marina - Lefkada", "Sailing Yacht", 14.5, 4.25, 2.10, 2022, "CZ", datetime.utcnow().isoformat())
             )
             print(f"  Created vessel 'Wendyho Loď' with ID: {vessel_id}")
             
@@ -42,7 +42,7 @@ def seed():
             logbook_id = str(uuid.uuid4())
             cursor.execute(
                 "INSERT INTO logbooks (id, vessel_id, title, voyage_from, voyage_to, status, started_at, closed_at, signed_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (logbook_id, vessel_id, "Zkušební plavba Jadran", "Split", "Hvar", "active", datetime.utcnow().isoformat(), None, None, datetime.utcnow().isoformat())
+                (logbook_id, vessel_id, "Plavba - SOPHIA (D-Marin Lefkas → Jižní Jónské moře)", "D-Marin Lefkas", "Jižní Jónské moře", "active", datetime.utcnow().isoformat(), None, None, datetime.utcnow().isoformat())
             )
             print(f"  Created active logbook 'Zkušební plavba Jadran' with ID: {logbook_id}")
             
