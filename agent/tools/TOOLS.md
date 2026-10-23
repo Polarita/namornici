@@ -14,7 +14,7 @@
 - Code review a linting
 
 ### Terminál
-- Spouštění příkazů na serveru "caslav" (RPi 4, Ubuntu 25.10)
+- Spouštění příkazů na serveru "albrechtice" (Ubuntu 24.04 LTS)
 - Instalace balíčků, správa procesů
 - Build, test, deploy
 

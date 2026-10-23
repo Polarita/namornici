@@ -308,7 +308,7 @@ export default function DashboardPage() {
                 <div className="w-3 h-3 rounded-full bg-white/[0.05] border border-white/[0.05]" />
               </div>
               <div className="bg-white/[0.02] border border-white/[0.05] rounded-md px-16 py-1 text-[10px] font-mono-custom text-[#62666d]">
-                http://100.115.65.19:3001/logbook
+                http://100.76.175.109:3001/logbook
               </div>
               <div className="w-6" />
             </div>
@@ -452,7 +452,7 @@ export default function DashboardPage() {
 
         {/* ── Footer ── */}
         <footer className="border-t border-white/[0.05] max-w-5xl mx-auto px-6 py-8 flex flex-col md:flex-row items-center justify-between text-xs text-[#62666d]">
-          <p>caslav · logbook · Raspberry Pi 4 · Ubuntu 25.10</p>
+          <p>albrechtice · logbook · Ubuntu 24.04 LTS</p>
           <p className="font-mono-custom text-[11px] mt-2 md:mt-0 text-[#8a8f98]">LOGBOOK PLATFORM v1.1.0 · MIT LICENCE</p>
         </footer>
       </div>

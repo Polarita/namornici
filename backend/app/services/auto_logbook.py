@@ -8,7 +8,7 @@ import httpx
 from dotenv import load_dotenv
 
 # Set backend root path
-backend_root = "/home/wwwenda/workspace/logbook/backend"
+backend_root = "/home/wwwenda/logbook/backend"
 sys.path.append(backend_root)
 
 # Load env variables manually to ensure reliability from any working dir

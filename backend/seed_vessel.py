@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 def seed():
-    conn = sqlite3.connect('/home/wwwenda/workspace/logbook/backend/logbook.db')
+    conn = sqlite3.connect('/home/wwwenda/logbook/backend/logbook.db')
     cursor = conn.cursor()
     
     # 1. Find all users

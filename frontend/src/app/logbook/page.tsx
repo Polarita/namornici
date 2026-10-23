@@ -398,7 +398,7 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
     if (typeof window === 'undefined') return '';
     const port = window.location.port ? `:${window.location.port}` : '';
     const protocol = window.location.protocol;
-    const tailscaleIp = process.env.NEXT_PUBLIC_TAILSCALE_IP || '100.115.0.40';
+    const tailscaleIp = process.env.NEXT_PUBLIC_TAILSCALE_IP || '100.76.175.109';
     return `${protocol}//${tailscaleIp}${port}/public/logbook/${logbookId}`;
   };
 
@@ -939,7 +939,7 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                  Tailscale Odkaz na lodní deník (100.115.0.40)
+                  Tailscale Odkaz na lodní deník (100.76.175.109)
                 </label>
               </div>
               <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">

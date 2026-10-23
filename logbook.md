@@ -959,7 +959,7 @@ logbook/
 
 ```bash
 # Clone
-git clone https://github.com/VaclavSercl/logbook.git
+git clone https://github.com/Polarita/logbook.git
 cd logbook
 
 # Start celého stacku

@@ -23,7 +23,7 @@ crontab -e
 
 Vložte do crontabu následující řádek, který každou celou hodinu spustí přímo Python skript v příslušném virtuálním prostředí backendu (tím se vyhnete vyčerpání limitů/kvóty pro spouštění plnohodnotného AI agenta `agy`):
 ```cron
-0 * * * * cd /home/wwwenda/workspace/logbook/backend && ./venv/bin/python3 app/services/auto_logbook.py >> /home/wwwenda/workspace/logbook/auto_logbook.log 2>&1
+0 * * * * cd /home/wwwenda/logbook/backend && ./venv/bin/python3 app/services/auto_logbook.py >> /home/wwwenda/logbook/auto_logbook.log 2>&1
 ```
 
 ---

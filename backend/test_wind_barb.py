@@ -1,7 +1,7 @@
 """Test wind barb calculation logic."""
 import sys
 import os
-sys.path.append("/home/wwwenda/workspace/logbook/backend")
+sys.path.append("/home/wwwenda/logbook/backend")
 
 from app.services.wind_barb import calculate_wind_barb
 

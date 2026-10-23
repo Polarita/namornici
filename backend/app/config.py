@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Logbook"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
-    DATABASE_URL: str = "sqlite:////home/wwwenda/workspace/logbook/backend/logbook.db"
+    DATABASE_URL: str = "sqlite:////home/wwwenda/logbook/backend/logbook.db"
     REDIS_URL: str = "redis://localhost:6379/0"
     SECRET_KEY: str = "change-me-in-production-secret-key-32chars"
     ALGORITHM: str = "HS256"
@@ -17,12 +17,12 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://localhost:3001",
         "http://localhost:5173",
-        "http://100.115.0.40:3000",
-        "http://100.115.0.40:3001",
-        "http://100.115.0.40:8000",
-        "http://10.0.1.197:3000",
-        "http://10.0.1.197:3001",
-        "http://10.0.1.197:8000",
+        "http://100.76.175.109:3000",
+        "http://100.76.175.109:3001",
+        "http://100.76.175.109:8000",
+        "http://10.0.1.199:3000",
+        "http://10.0.1.199:3001",
+        "http://10.0.1.199:8000",
     ]
     STORAGE_PATH: str = "./storage"
     AI_ENABLED: bool = True
