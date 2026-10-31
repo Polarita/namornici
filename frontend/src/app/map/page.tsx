@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
+import { syncOfflineEntries } from '@/lib/offline-entries';
 import { vesselsApi, gpsApi, logbooksApi, entriesApi } from '@/lib/api';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -147,7 +148,7 @@ export default function MapPage() {
   }, []);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<any | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
 
   // 1. Load vessels list
   useEffect(() => {
@@ -226,37 +227,23 @@ export default function MapPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const syncOfflineEntries = async () => {
-      const queue = JSON.parse(localStorage.getItem('offline_log_entries') || '[]');
-      if (queue.length === 0) return;
-
-      console.log('Online status detected on Map. Syncing offline entries:', queue.length);
-      const remainingQueue = [];
-
-      for (const item of queue) {
-        try {
-          await entriesApi.create(item.logbookId, item.payload, item.token);
-        } catch (err) {
-          console.error('Failed to sync offline entry on Map:', err);
-          remainingQueue.push(item);
+    const synchronize = async () => {
+      try {
+        const sent = await syncOfflineEntries();
+        if (sent && token && selectedVesselId) {
+          await fetchTrack(selectedVesselId, true);
+          await fetchEntries(selectedVesselId);
         }
-      }
-
-      localStorage.setItem('offline_log_entries', JSON.stringify(remainingQueue));
-      
-      // If we synced successfully, refresh track and entries
-      if (remainingQueue.length < queue.length && selectedVesselId) {
-        fetchTrack(selectedVesselId, true);
-        fetchEntries(selectedVesselId);
+      } catch {
+        // A damaged/unavailable local store must stay intact for recovery.
+        console.error('Offline synchronizace není dostupná; fronta zůstala zachována.');
       }
     };
 
-    if (navigator.onLine) {
-      syncOfflineEntries();
-    }
+    if (navigator.onLine && token) void synchronize();
 
-    window.addEventListener('online', syncOfflineEntries);
-    return () => window.removeEventListener('online', syncOfflineEntries);
+    window.addEventListener('online', synchronize);
+    return () => window.removeEventListener('online', synchronize);
   }, [token, selectedVesselId]);
 
   // 3. Initialize MapLibre Map
@@ -291,7 +278,10 @@ export default function MapPage() {
       setIsModalOpen(true);
     });
 
+    const resizeObserver = new ResizeObserver(() => map.resize());
+    resizeObserver.observe(mapContainerRef.current);
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -336,7 +326,7 @@ export default function MapPage() {
       if (entry.wind_direction !== null && entry.wind_direction !== undefined && entry.wind_speed !== null && entry.wind_speed !== undefined) {
         const wSpeed = Number(entry.wind_speed);
         const wDir = Number(entry.wind_direction);
-        
+
         // Color based on wind speed (knots)
         let color = '#38bdf8'; // light blue (< 10 kn)
         if (wSpeed >= 10 && wSpeed < 18) {
@@ -375,7 +365,7 @@ export default function MapPage() {
       const entryDate = parseDateSafely(entry.timestamp);
       const localTimeStr = entryDate.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
       const dateStr = entryDate.toLocaleDateString('cs-CZ');
-      
+
       const popupHtml = `
         <div class="bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1.5 shadow-2xl leading-relaxed">
           <div class="flex justify-between items-center border-b border-slate-700 pb-1.5 font-semibold text-slate-300 gap-4">
@@ -660,7 +650,7 @@ export default function MapPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 flex flex-col h-screen">
+    <div className="min-h-screen bg-slate-900 flex flex-col lg:h-dvh">
       <Navbar />
       {/* Header with Navigation */}
       <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex-shrink-0 flex flex-col gap-4">
@@ -705,7 +695,7 @@ export default function MapPage() {
               </select>
             </div>
           )}
-          
+
           <button
             onClick={handleOpenAddModal}
             disabled={!selectedVesselId}
@@ -716,56 +706,58 @@ export default function MapPage() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 overflow-hidden relative">
-        
-        {/* Map Container Area */}
-        <div className="flex-1 relative h-full bg-slate-950">
-          <div ref={mapContainerRef} className="w-full h-full" />
+      {/* Map layer controls, separate from native zoom */}
+      <div className="flex flex-wrap gap-1 bg-slate-900/80 backdrop-blur border border-slate-700 p-1.5 rounded-lg">
+        <button
+          onClick={() => setLayer('osm')}
+          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
+            layer === 'osm'
+              ? 'bg-blue-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          OSM Style
+        </button>
+        <button
+          onClick={() => setLayer('seamap')}
+          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
+            layer === 'seamap'
+              ? 'bg-blue-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          SeaMap Overlay
+        </button>
+        <button
+          onClick={() => setLayer('satellite')}
+          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
+            layer === 'satellite'
+              ? 'bg-blue-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          Satellite
+        </button>
+        <button
+          onClick={() => setShowWindy(!showWindy)}
+          className={`px-3 py-1.5 rounded text-xs font-semibold transition flex items-center gap-1.5 ${
+            showWindy
+              ? 'bg-orange-600 text-white animate-pulse'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          💨 Windy Radar
+        </button>
+      </div>
 
-          {/* Map Controls overlaid on top right of the map */}
-          <div className="absolute top-4 right-4 z-10 flex gap-1 bg-slate-900/80 backdrop-blur border border-slate-700 p-1.5 rounded-lg">
-            <button
-              onClick={() => setLayer('osm')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-                layer === 'osm'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              OSM Style
-            </button>
-            <button
-              onClick={() => setLayer('seamap')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-                layer === 'seamap'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              SeaMap Overlay
-            </button>
-            <button
-              onClick={() => setLayer('satellite')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-                layer === 'satellite'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              Satellite
-            </button>
-            <button
-              onClick={() => setShowWindy(!showWindy)}
-              className={`px-3 py-1.5 rounded text-xs font-semibold transition flex items-center gap-1.5 ${
-                showWindy
-                  ? 'bg-orange-600 text-white animate-pulse'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              💨 Windy Radar
-            </button>
-          </div>
+
+
+      {/* Main Content Area */}
+      <div className="flex flex-col lg:flex-row flex-1 min-h-0 relative lg:overflow-hidden">
+
+        {/* Map Container Area */}
+        <div className="relative w-full min-w-0 h-[55dvh] min-h-[360px] shrink-0 lg:shrink lg:flex-1 lg:h-full lg:min-h-0 bg-slate-950">
+          <div ref={mapContainerRef} className="w-full h-full" />
 
           {/* Quick Helper Banner */}
           <div className="absolute bottom-4 left-4 z-10 bg-slate-900/90 border border-slate-700 px-3 py-1.5 rounded-lg text-xs text-slate-300 shadow-md pointer-events-none hidden sm:block">
@@ -787,12 +779,12 @@ export default function MapPage() {
 
         {/* Windy Radar side panel */}
         {showWindy && (
-          <div className="w-96 bg-slate-900 border-l border-slate-700 flex flex-col flex-shrink-0 h-full relative z-10">
+          <div className="w-full lg:w-96 bg-slate-900 border-t lg:border-l border-slate-700 flex flex-col flex-shrink-0 h-[420px] lg:h-full relative z-10">
             <div className="p-3 border-b border-slate-700 flex justify-between items-center bg-slate-850">
               <span className="text-sm font-semibold text-orange-400 flex items-center gap-1.5">
                 💨 Windy Radar
               </span>
-              <button 
+              <button
                 onClick={() => setShowWindy(false)}
                 className="text-xs text-slate-400 hover:text-slate-200"
               >
@@ -800,10 +792,11 @@ export default function MapPage() {
               </button>
             </div>
             <div className="flex-1 bg-slate-950">
-              <iframe 
+              <iframe
                 src={`https://embed.windy.com/embed2.html?lat=${track[track.length - 1]?.latitude || 38.8300}&lon=${track[track.length - 1]?.longitude || 20.7150}&zoom=8&level=surface&overlay=wind&menu=&message=true&marker=true&calendar=now&pressure=true&type=map&location=coordinates&detail=true&metricWind=default&metricTemp=default`}
                 width="100%"
                 height="100%"
+                title="Windy Radar"
                 frameBorder="0"
                 className="w-full h-full"
               ></iframe>
@@ -812,13 +805,13 @@ export default function MapPage() {
         )}
 
         {/* Sidebar */}
-        <div className="w-80 bg-slate-800 border-l border-slate-700 flex flex-col flex-shrink-0 h-full">
+        <div className="w-full lg:w-80 bg-slate-800 border-t lg:border-l border-slate-700 flex flex-col flex-shrink-0 lg:h-full">
           {/* Stats Header */}
           <div className="p-4 border-b border-slate-700">
             <h2 className="text-slate-100 font-semibold mb-3 flex items-center gap-2">
               📈 Statistiky trasy
             </h2>
-            
+
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-slate-900/60 rounded border border-slate-700/50 p-2.5">
                 <p className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Vzdálenost</p>
@@ -850,7 +843,7 @@ export default function MapPage() {
             <h3 className="text-slate-300 text-xs font-bold uppercase tracking-wider mb-3">
               Historie GPS Bodů
             </h3>
-            
+
             {track.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-500">
                 <p className="text-sm">Žádné GPS body k zobrazení.</p>

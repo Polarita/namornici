@@ -37,3 +37,8 @@ web/astro-dovolena/.astro/
 
 .tooling/
 .venv312/
+
+# Locally generated development TLS material
+frontend/certificates/
+*.pem
+*.key

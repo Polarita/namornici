@@ -33,7 +33,7 @@ export default function Navbar() {
 
   return (
     <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-50">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl flex-wrap gap-3 items-center justify-between px-4 py-3 sm:px-6">
         <div className="flex items-center space-x-6">
           <Link href="/" className="flex items-center space-x-2">
             <span className="text-2xl">⚓</span>
@@ -65,7 +65,7 @@ export default function Navbar() {
           )}
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Language Selector */}
           <div className="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
             <button

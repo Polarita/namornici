@@ -3,6 +3,7 @@ import { appPath, API_BASE } from '@/lib/paths';
 
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { syncOfflineEntries } from '@/lib/offline-entries';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { vesselsApi, logbooksApi, entriesApi } from '@/lib/api';
 import Navbar from '@/components/Navbar';
@@ -167,41 +168,23 @@ function LogbookContent() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const syncOfflineEntries = async () => {
-      const queue = JSON.parse(localStorage.getItem('offline_log_entries') || '[]');
-      if (queue.length === 0) return;
-
-      console.log('Online status detected. Syncing offline entries:', queue.length);
-      const remainingQueue = [];
-
-      for (const item of queue) {
-        try {
-          await entriesApi.create(item.logbookId, item.payload, item.token);
-        } catch (err) {
-          console.error('Failed to sync offline entry:', err);
-          remainingQueue.push(item);
-        }
-      }
-
-      localStorage.setItem('offline_log_entries', JSON.stringify(remainingQueue));
-      
-      // If we synced successfully, refresh entries
-      if (remainingQueue.length < queue.length && selectedLogbookId) {
-        try {
+    const synchronize = async () => {
+      try {
+        const sent = await syncOfflineEntries();
+        if (sent && token && selectedLogbookId) {
           const entriesList = await entriesApi.list(selectedLogbookId, token!);
           setEntries(entriesList);
-        } catch (err) {
-          console.error('Failed to refresh entries after sync:', err);
         }
+      } catch {
+        // A damaged/unavailable local store must stay intact for recovery.
+        console.error('Offline synchronizace není dostupná; fronta zůstala zachována.');
       }
     };
 
-    if (navigator.onLine) {
-      syncOfflineEntries();
-    }
+    if (navigator.onLine && token) void synchronize();
 
-    window.addEventListener('online', syncOfflineEntries);
-    return () => window.removeEventListener('online', syncOfflineEntries);
+    window.addEventListener('online', synchronize);
+    return () => window.removeEventListener('online', synchronize);
   }, [token, selectedLogbookId]);
 
   // Handle vessel creation
@@ -440,7 +423,7 @@ function LogbookContent() {
       <Navbar />
       {/* Header */}
       <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <Link href="/" className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-lg text-sm font-medium transition flex items-center gap-1.5">
             🏠 Domů
           </Link>
@@ -454,7 +437,7 @@ function LogbookContent() {
         <div className="flex flex-wrap items-center gap-3">
           {/* Vessel Dropdown */}
           {/* Vessel Selector */}
-          <div className="flex items-center gap-2 bg-slate-700/50 px-3 py-1.5 rounded-lg border border-slate-600">
+          <div className="flex min-w-0 max-w-full items-center gap-2 bg-slate-700/50 px-3 py-1.5 rounded-lg border border-slate-600">
             <span className="text-sm text-slate-400">Loď:</span>
             <select
               value={selectedVesselId}
@@ -462,7 +445,7 @@ function LogbookContent() {
                 setSelectedVesselId(e.target.value);
                 localStorage.setItem('selectedVesselId', e.target.value);
               }}
-              className="bg-transparent text-sm font-semibold outline-none border-none text-slate-200 cursor-pointer"
+              className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none border-none text-slate-200 cursor-pointer"
             >
               <option value="" className="bg-slate-800 text-slate-100">
                 🌐 Všechna plavidla & Archiv
@@ -483,7 +466,7 @@ function LogbookContent() {
           </div>
 
           {/* Logbook Dropdown */}
-          <div className="flex items-center gap-2 bg-slate-700/50 px-3 py-1.5 rounded-lg border border-slate-600">
+          <div className="flex min-w-0 max-w-full items-center gap-2 bg-slate-700/50 px-3 py-1.5 rounded-lg border border-slate-600">
             <span className="text-sm text-slate-400">Deník:</span>
             {logbooks.length > 0 ? (
               <select
@@ -492,7 +475,7 @@ function LogbookContent() {
                   setSelectedLogbookId(e.target.value);
                   localStorage.setItem('selectedLogbookId', e.target.value);
                 }}
-                className="bg-transparent text-sm font-semibold outline-none border-none text-slate-200 cursor-pointer"
+                className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none border-none text-slate-200 cursor-pointer"
               >
                 {logbooks.map((l) => (
                   <option key={l.id} value={l.id} className="bg-slate-800 text-slate-100">

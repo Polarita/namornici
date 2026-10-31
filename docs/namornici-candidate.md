@@ -4,6 +4,10 @@ Tento výstup připravuje zdroje a izolovanou přejímku. Neprokazuje veřejný 
 TLS, DNS, nasazení na Děčín ani převod skutečné databáze. Produkční aktivace,
 změny proxy/DNS a merge do `main` vyžadují samostatný výslovný pokyn vlastníka.
 
+Aktuální opravy autorizace, závislostí a privacy popisuje
+[namornici-security-fixes.md](namornici-security-fixes.md). Historické testy níže
+jsou datované výsledky původní přípravy; aktuální browserové regrese jsou v POL-45.
+
 ## Zdroj a zachování deníku
 
 Báze `Polarita/logbook/main`: `5b4a66bb901c1d9aed6059b021d82b26d5b5b245`.
@@ -21,11 +25,12 @@ snapshot Sophia (333 polohových bodů). Soukromá DB, uploady, `.env`, certifik
 klíče, `node_modules` ani nesouvisející komerční zdroje se nepřenášejí do obrazů.
 
 Skutečný stack v této bázi je FastAPI 0.115, **synchronní** SQLAlchemy 2 se SQLite,
-Next.js 14.2/React 18/TypeScript a MapLibre. Používá `Logbook.is_public`,
+Next.js 15.5.28/React 18/TypeScript, MapLibre 6.4.1 a Astro 7.4.4. Používá `Logbook.is_public`,
 `app/api/v1/{logbooks,entries,gps}.py`; `Voyage` ani historicky uváděné routery
 `app/routers` zde nejsou. V `frontend/src` a `public` nebyla nalezena IndexedDB
 fronta ani service worker. Existuje web manifest a localStorage pro přihlášení.
-Offline synchronizaci proto nelze prohlásit za ověřenou či implementovanou.
+Implementovaná fronta používá localStorage; její warm-offline chování ověřuje POL-45.
+Service worker, IndexedDB ani cold-offline reload nejsou dodané funkce.
 
 ## URL a souběh aplikací
 
@@ -47,7 +52,7 @@ Offline synchronizaci proto nelze prohlásit za ověřenou či implementovanou.
 | `/recko-2020/` | `/recko-2020/` |
 | `/holandsko-2019/` | `/holandsko-2019/` |
 
-Obě varianty každé staré cesty mají konkrétní 301, query se zachovává.
+Obě varianty každé staré cesty mají konkrétní 301, query se zahazuje a odpověď nastavuje `Referrer-Policy: no-referrer`.
 Strojový zdroj: `deploy/namornici/legacy-redirects.json`; návrh pravidel
 `legacy-redirects.caddy` byl testován pouze v dočasném místním Caddy procesu
 s vypnutým admin rozhraním. Nedošlo ke změně skutečného Caddyfile.
@@ -123,8 +128,9 @@ Jediný povinný runtime secret je JWT:
 `REQUIRE_FILE_SECRETS=true` odmítne start bez platného souboru min. 32 znaků.
 Skutečný backend nazývá AI klíč `GOOGLE_API_KEY`; budoucí Gemini integrace má
 `GOOGLE_API_KEY_FILE` na chráněný runtime mount, nikoli `GEMINI_API_KEY` v `.env`.
-V kandidátu se žádný AI klíč nepředává. Vývojové certifikáty již obsažené v bázi
-nejsou součástí Docker contextu ani výstupních obrazů.
+V kandidátu se žádný AI klíč nepředává. Dříve verzované vývojové certifikáty byly v POL-45 odstraněny ze zdrojového
+stromu. `.gitignore` i `.dockerignore` vylučují lokální TLS materiál; stará
+historie nebyla přepsána. Není tím tvrzena rotace produkčních klíčů.
 
 ### Přesný minimální krok správce
 
@@ -163,7 +169,7 @@ restore syntetické DB. Potom ukončit pouze tento Compose projekt a uklidit pou
 jeho syntetické mounty/secrets dle provozního postupu; žádný globální prune,
 `down -v` na cizím projektu nebo zastavování ostatních služeb.
 
-## Nativní ověření a mezery
+## Historické nativní ověření původní přípravy (před POL-34)
 
 31. 10. 2026 na Děčín ARM64, Python 3.12 v task venv, Node 24.22.1:
 
@@ -187,8 +193,8 @@ z Dockerfile; skutečný image build je proto nutná samostatná přejímka.
 
 `npm audit --omit=dev` nad frontend lockem: **3 critical, 1 high** (Next,
 MapLibre/react-map-gl, PostCSS). Jde o zděděné závislosti; tento kandidát je
-neaktualizuje plošně. Audit a širší objektová autorizace dalších routerů jsou
-výslovné podmínky před produkčním provozem. Report netvrdí produkční bezpečnost.
+neaktualizuje plošně. Tyto nálezy řeší novější [bezpečnostní opravy](namornici-security-fixes.md);
+nejde o aktuální audit opraveného kandidáta. Report netvrdí produkční bezpečnost.
 
 ## Budoucí nasazení a rollback
 

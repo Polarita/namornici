@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useEffect, useState, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { entriesApi, gpsApi } from '@/lib/api';
+import { entriesApi, gpsApi, logbooksApi, ApiError } from '@/lib/api';
+import { enqueueOfflineEntry } from '@/lib/offline-entries';
 
 function NewLogbookEntryForm() {
   const router = useRouter();
@@ -19,6 +20,7 @@ function NewLogbookEntryForm() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const submitting = useRef(false);
 
   // Form Fields
   const [timestamp, setTimestamp] = useState('');
@@ -61,20 +63,10 @@ function NewLogbookEntryForm() {
     const localNow = new Date(now.getTime() - (offset * 60 * 1000));
     setTimestamp(localNow.toISOString().slice(0, 16));
 
-    if (queryLogbookId) {
-      setLogbookId(queryLogbookId);
-    } else if (typeof window !== 'undefined') {
-      const savedLogbookId = localStorage.getItem('selectedLogbookId');
-      if (savedLogbookId) setLogbookId(savedLogbookId);
-    }
-
-    if (queryVesselId) {
-      setVesselId(queryVesselId);
-    } else if (typeof window !== 'undefined') {
-      const savedVesselId = localStorage.getItem('selectedVesselId');
-      if (savedVesselId) setVesselId(savedVesselId);
-    }
-  }, [queryLogbookId, queryVesselId]);
+    // An explicit empty query ID must fail, never select a different stored voyage.
+    setLogbookId(queryLogbookId ?? localStorage.getItem('selectedLogbookId') ?? '');
+    setVesselId(queryVesselId ?? localStorage.getItem('selectedVesselId') ?? '');
+  }, [mounted, queryLogbookId, queryVesselId]);
 
   // Load latest GPS point to pre-populate navigation fields
   async function handleLoadLatestGps() {
@@ -111,13 +103,20 @@ function NewLogbookEntryForm() {
   // Handle Form Submission
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
+    if (!token || submitting.current) return;
 
     if (!logbookId) {
       setError('Chyba: Nebyl vybrán žádný lodní deník. Vraťte se prosím zpět.');
       return;
     }
 
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuid.test(logbookId) || !uuid.test(vesselId)) {
+      setError('Chybí platný deník nebo plavidlo. Vraťte se prosím zpět.');
+      return;
+    }
+
+    submitting.current = true;
     try {
       setLoading(true);
       setError('');
@@ -146,9 +145,7 @@ function NewLogbookEntryForm() {
 
       // If offline, save to queue immediately
       if (typeof window !== 'undefined' && !navigator.onLine) {
-        const queue = JSON.parse(localStorage.getItem('offline_log_entries') || '[]');
-        queue.push({ logbookId, payload, token });
-        localStorage.setItem('offline_log_entries', JSON.stringify(queue));
+        enqueueOfflineEntry({ logbookId, payload, token });
         
         setSuccess(true);
         setError('Uloženo offline. Zápis se automaticky odešle, jakmile získáte signál.');
@@ -159,6 +156,10 @@ function NewLogbookEntryForm() {
       }
 
       try {
+        const logbook = await logbooksApi.get(logbookId, token);
+        if (logbook.vessel_id !== vesselId) {
+          throw new ApiError('Deník nepatří k vybranému plavidlu.', 400);
+        }
         await entriesApi.create(logbookId, payload, token);
         setSuccess(true);
         
@@ -166,10 +167,11 @@ function NewLogbookEntryForm() {
           router.push('/logbook');
         }, 1000);
       } catch (err: unknown) {
+        // Authorization/validation/server errors remain visible; only a transport
+        // failure is eligible for the offline queue. The server rechecks access.
+        if (!(err instanceof TypeError)) throw err;
         // Fallback for network error
-        const queue = JSON.parse(localStorage.getItem('offline_log_entries') || '[]');
-        queue.push({ logbookId, payload, token });
-        localStorage.setItem('offline_log_entries', JSON.stringify(queue));
+        enqueueOfflineEntry({ logbookId, payload, token });
         
         setSuccess(true);
         setError('Detekován výpadek spojení. Uloženo offline pro budoucí synchronizaci.');
@@ -182,6 +184,7 @@ function NewLogbookEntryForm() {
       setError(msg);
     } finally {
       setLoading(false);
+      submitting.current = false;
     }
   }
 
@@ -205,7 +208,7 @@ function NewLogbookEntryForm() {
     <div className="min-h-screen bg-slate-900 text-slate-100 p-6 flex flex-col justify-start">
       <div className="max-w-3xl mx-auto w-full space-y-6">
         {/* Navigation / Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link href="/" className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-lg text-sm font-medium transition flex items-center gap-1.5">
               🏠 Domů
@@ -277,7 +280,7 @@ function NewLogbookEntryForm() {
 
           {/* Section 2: Navigation (Coordinates, Course, Speed) */}
           <div className="bg-slate-800 border border-slate-700 rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider">2. Navigace</h2>
               {vesselId && (
                 <button
@@ -492,7 +495,7 @@ function NewLogbookEntryForm() {
             </Link>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || success}
               className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-600 text-white rounded-lg font-bold transition text-sm"
             >
               {loading ? 'Ukládám...' : 'Uložit zápis'}

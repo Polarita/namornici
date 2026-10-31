@@ -1,6 +1,13 @@
 // API client for Logbook backend
 import { API_BASE, appPath } from './paths';
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 interface FetchOptions {
   method?: string;
   body?: unknown;
@@ -80,7 +87,7 @@ async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Prom
     } else if (error.detail) {
       msg = JSON.stringify(error.detail);
     }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
 
   if (res.status === 204) {

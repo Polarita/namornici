@@ -176,3 +176,33 @@ Následná produkční karta musí mít vlastníkovu výslovnou autorizaci, konk
 image digests/porty/proxy zálohu a samostatné zacházení se skutečnými daty.
 Rollback vrací předchozí proxy a image; data vyžadují konzistentní zálohu a
 ověřenou obnovu, nikoli pouhé přepnutí na starší obraz.
+
+## Navazující browserové opravy POL-45
+
+Formulář po hydrataci převezme explicitní deník a loď; prázdné či neplatné ID
+nepřepne na jinou plavbu. Online před uložením ověří API vazbu deník–loď,
+autorizace zůstává na backendu. HTTP chyby se nezamění za úspěšný offline zápis.
+Mapa má na mobilu plnou šířku, statistiky pod canvasem a vrstvy mimo zoom.
+Navbar a výběr lodě se vejdou i na 360 px bez globálního skrývání obsahu.
+
+`offline_log_entries` zachovává localStorage kontrakt `{logbookId,payload,token}`
+a přidává stabilní lokální `id`. Obě stránky používají stejný single-flight,
+potvrzená položka se odstraňuje z čerstvě načtené fronty; mezitím přidaný zápis
+se neztratí. Legacy položky dostanou ID před první asynchronní operací.
+Po selhání zůstává původní položka i ID pro retry. Token v původním kontraktu
+zůstává citlivou součástí lokálního stavu; není součástí důkazních artefaktů.
+
+Single-flight platí v jedné kartě. Bez serverové idempotence nelze garantovat
+exactly-once pro více karet, crash ani ztracenou odpověď po commitu serveru.
+Warm-offline formulář a následné odeslání po online načtení deníku nejsou
+service worker, IndexedDB ani cold-offline reload. Oprávnění se kontroluje
+až při skutečném API požadavku i u položky vytvořené offline.
+
+Vývojové TLS PEM byly odstraněny z aktuálního stromu a nové lokální klíče
+ignoruje Git i Docker context. Historie se nepřepisovala; rotace ani
+kompromitace produkčních klíčů se tím netvrdí.
+
+Reprodukce: [browserové a queue regrese](../frontend/tests/README.md).
+Konkrétní source SHA, screenshoty, výsledky a meze jsou v
+[POL-45 / browser-opravy](https://paperclip.polarita.cz/POL/issues/POL-45#document-browser-opravy).
+Nový kontejnerový runtime musí převzít správce samostatně; produkce není přijata.
