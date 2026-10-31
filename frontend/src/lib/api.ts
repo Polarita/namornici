@@ -12,6 +12,7 @@ interface FetchOptions {
   method?: string;
   body?: unknown;
   token?: string;
+  idempotencyKey?: string;
 }
 
 async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Promise<T> {
@@ -21,6 +22,7 @@ async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Prom
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
   if (authToken) {
     headers['Authorization'] = `Bearer ${authToken}`;
   }
@@ -153,8 +155,8 @@ export const logbooksApi = {
 export const entriesApi = {
   list: (logbookId: string, token: string) =>
     apiFetch(`/entries/logbook/${logbookId}`, { token }),
-  create: (logbookId: string, data: Record<string, unknown>, token: string) =>
-    apiFetch(`/entries/logbook/${logbookId}`, { method: 'POST', body: data, token }),
+  create: (logbookId: string, data: Record<string, unknown>, token: string, idempotencyKey?: string) =>
+    apiFetch(`/entries/logbook/${logbookId}`, { method: 'POST', body: data, token, idempotencyKey }),
   update: (id: string, data: Record<string, unknown>, token: string) =>
     apiFetch(`/entries/${id}`, { method: 'PUT', body: data, token }),
   delete: (id: string, token: string) =>

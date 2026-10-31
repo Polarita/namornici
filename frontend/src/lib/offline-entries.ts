@@ -1,8 +1,10 @@
-import { entriesApi } from './api';
+import { entriesApi, ApiError } from './api';
 
 const KEY = 'offline_log_entries';
 type PendingEntry = {
   id: string;
+  requestKey: string;
+  blockedStatus?: number;
   logbookId: string;
   payload: Record<string, unknown>;
   token: string;
@@ -13,13 +15,18 @@ function readQueue(): PendingEntry[] {
   if (!Array.isArray(queue) || queue.some(item => !item ||
     typeof item.logbookId !== 'string' || typeof item.token !== 'string' ||
     !item.payload || typeof item.payload !== 'object' ||
-    (item.id !== undefined && typeof item.id !== 'string'))) {
+    (item.id !== undefined && typeof item.id !== 'string') ||
+    (item.requestKey !== undefined && (typeof item.requestKey !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(item.requestKey))))) {
     throw new Error('Neplatná offline fronta; původní data zůstala zachována.');
   }
   // Upgrade the existing localStorage contract before the first await. IDs are
   // stable across retries, including for legacy entries without a local ID.
   let changed = false;
   for (const item of queue) {
+    if (!item.requestKey) {
+      item.requestKey = crypto.randomUUID();
+      changed = true;
+    }
     if (!item.id) {
       item.id = crypto.randomUUID();
       changed = true;
@@ -29,18 +36,26 @@ function readQueue(): PendingEntry[] {
   return queue;
 }
 
-export function enqueueOfflineEntry(entry: Omit<PendingEntry, 'id'>): string {
+export function enqueueOfflineEntry(entry: Omit<PendingEntry, 'id' | 'requestKey' | 'blockedStatus'>): string {
   const queue = readQueue();
   const id = crypto.randomUUID();
-  queue.push({ ...entry, id });
+  queue.push({ ...entry, id, requestKey: id });
   localStorage.setItem(KEY, JSON.stringify(queue));
   return id;
+}
+
+export function blockedEntryCount(): number {
+  return readQueue().filter(row => row.blockedStatus).length;
+}
+
+export function removePendingEntry(id: string): void {
+  localStorage.setItem(KEY, JSON.stringify(readQueue().filter(row => row.id !== id)));
 }
 
 let inFlight: Promise<number> | null = null;
 
 // Shared by both page consumers. Single-flight is scoped to this browser tab;
-// this is not server idempotency or an exactly-once guarantee across tabs/crashes.
+// server receipts protect retries carrying the same persisted request key.
 export function syncOfflineEntries(): Promise<number> {
   if (inFlight) return inFlight;
   inFlight = Promise.resolve().then(async () => {
@@ -49,19 +64,23 @@ export function syncOfflineEntries(): Promise<number> {
     const attempted = new Set<string>();
     let sent = 0;
     for (const item of queue) {
-      if (attempted.has(item.id)) continue;
+      if (item.blockedStatus || attempted.has(item.id)) continue;
       attempted.add(item.id);
       if (!navigator.onLine) break;
       try {
-        await entriesApi.create(item.logbookId, item.payload, item.token);
-      } catch {
-        // Keep the original item (and later items) for retry, including on HTTP
-        // denial. No queue content or credentials belong in console output.
+        await entriesApi.create(item.logbookId, item.payload, item.token, item.requestKey);
+      } catch (error) {
+        // Permanent HTTP denials need explicit resolution, never automatic retry.
+        // Keep payload/key for recovery; never log credentials or entry content.
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          const current = readQueue();
+          localStorage.setItem(KEY, JSON.stringify(current.map(row =>
+            row.id === item.id ? { ...row, blockedStatus: error.status } : row)));
+        }
         break;
       }
       // Read again: an entry added while HTTP was in flight must not be erased.
-      const current = readQueue();
-      localStorage.setItem(KEY, JSON.stringify(current.filter(row => row.id !== item.id)));
+      removePendingEntry(item.id);
       sent++;
     }
     return sent;

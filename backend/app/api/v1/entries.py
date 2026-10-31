@@ -1,11 +1,16 @@
 """Log entry routes."""
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import timezone
+import hashlib
+import json
+import re
+from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
-from app.models import LogEntry
+from app.models import LogEntry, EntryCreateReceipt
 from app.schemas import LogEntryCreate, LogEntryResponse
 from app.api.v1.auth import get_current_user
 from app.access import require_logbook
@@ -29,16 +34,67 @@ async def list_entries(
 
 
 @router.post("/logbook/{logbook_id}", response_model=LogEntryResponse, status_code=201)
-async def create_entry(
+def create_entry(
     logbook_id: UUID,
     data: LogEntryCreate,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    # Authorization always precedes receipt lookup, including replay/conflict.
     require_logbook(db, logbook_id, current_user)
-    entry = LogEntry(**data.model_dump(exclude={"logbook_id"}), logbook_id=str(logbook_id))
-    db.add(entry)
-    db.flush()
+    if data.logbook_id != logbook_id:
+        raise HTTPException(status_code=422, detail="Body logbook does not match target")
+    values = data.model_dump(exclude={"logbook_id"})
+    if idempotency_key is None:  # Legacy clients keep their previous contract.
+        entry = LogEntry(**values, logbook_id=str(logbook_id))
+        db.add(entry)
+        db.flush()
+        return entry
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", idempotency_key):
+        raise HTTPException(status_code=422, detail="Idempotency-Key must be a lowercase UUIDv4")
+
+    # Freeze a versioned, schema-normalized request. Missing optional values and
+    # explicit defaults are equivalent; timestamps denote UTC instants.
+    stamp = values["timestamp"]
+    values["timestamp"] = stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
+    canonical = {**values, "timestamp": values["timestamp"].isoformat()}
+    try:
+        digest = hashlib.sha256(("entry-create-v1:" + json.dumps(
+            canonical, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )).encode()).hexdigest()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Entry numbers must be finite")
+    identity = (str(current_user.id), str(logbook_id), idempotency_key)
+
+    def replay(receipt):
+        if receipt.request_hash != digest:
+            raise HTTPException(status_code=409, detail="Idempotency key content conflict")
+        original = db.get(LogEntry, receipt.entry_id)
+        if original is None:
+            raise HTTPException(status_code=410, detail="Original entry was deleted")
+        return original
+
+    previous = db.get(EntryCreateReceipt, identity)
+    if previous is not None:
+        return replay(previous)
+    entry = LogEntry(**values, logbook_id=str(logbook_id))
+    try:
+        # The entry and receipt are in one transaction. The database composite
+        # primary key arbitrates races across threads, processes and API restarts.
+        db.add(entry)
+        db.flush()
+        db.add(EntryCreateReceipt(user_id=identity[0], logbook_id=identity[1],
+                                 request_key=identity[2], request_hash=digest,
+                                 entry_id=entry.id))
+        db.flush()
+        db.commit()
+    except IntegrityError:
+        db.rollback()  # Also removes the losing provisional entry.
+        previous = db.get(EntryCreateReceipt, identity)
+        if previous is None:
+            raise
+        return replay(previous)
     return entry
 
 

@@ -183,7 +183,8 @@ Formulář po hydrataci převezme explicitní deník a loď; prázdné či nepla
 nepřepne na jinou plavbu. Online před uložením ověří API vazbu deník–loď,
 autorizace zůstává na backendu. HTTP chyby se nezamění za úspěšný offline zápis.
 Mapa má na mobilu plnou šířku, statistiky pod canvasem a vrstvy mimo zoom.
-Navbar a výběr lodě se vejdou i na 360 px bez globálního skrývání obsahu.
+Výběr lodě a dokument se vejdou i na 360 px. Vlastní horizontální overflow
+navbaru zjištěný v POL-49 řeší až POL-57 zalamováním navigace.
 
 `offline_log_entries` zachovává localStorage kontrakt `{logbookId,payload,token}`
 a přidává stabilní lokální `id`. Obě stránky používají stejný single-flight,
@@ -192,8 +193,10 @@ se neztratí. Legacy položky dostanou ID před první asynchronní operací.
 Po selhání zůstává původní položka i ID pro retry. Token v původním kontraktu
 zůstává citlivou součástí lokálního stavu; není součástí důkazních artefaktů.
 
-Single-flight platí v jedné kartě. Bez serverové idempotence nelze garantovat
-exactly-once pro více karet, crash ani ztracenou odpověď po commitu serveru.
+Historický POL-45 single-flight platí v jedné kartě. Novější
+[POL-57](entry-idempotency.md) přidává serverové potvrzení operace a zachovaný
+klíč pro ztracenou odpověď po commitu. Obecné exactly-once ani synchronizaci
+nových operací mezi kartami/zařízeními netvrdí.
 Warm-offline formulář a následné odeslání po online načtení deníku nejsou
 service worker, IndexedDB ani cold-offline reload. Oprávnění se kontroluje
 až při skutečném API požadavku i u položky vytvořené offline.

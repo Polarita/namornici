@@ -157,6 +157,19 @@ class LogEntry(Base):
     media = relationship("Media", back_populates="entry", cascade="all, delete-orphan")
 
 
+class EntryCreateReceipt(Base):
+    """Durable create identity; retained even if the entry is later deleted."""
+    __tablename__ = "entry_create_receipts"
+
+    user_id = Column(String(36), primary_key=True)
+    logbook_id = Column(String(36), primary_key=True)
+    request_key = Column(String(36), primary_key=True)
+    request_hash = Column(String(64), nullable=False)
+    # Intentionally no cascade/FK: deletion must not make an old key reusable.
+    entry_id = Column(String(36), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class GpsPoint(Base):
     __tablename__ = "gps_points"
 

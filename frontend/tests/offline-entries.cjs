@@ -5,7 +5,10 @@ const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
 const ts = require("typescript");
 const code = ts.transpileModule(
-  fs.readFileSync("src/lib/offline-entries.ts", "utf8"),
+  fs.readFileSync(
+    require("node:path").join(__dirname, "../src/lib/offline-entries.ts"),
+    "utf8",
+  ),
   {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -19,6 +22,12 @@ const entry = (n) => ({
   payload: { notes: n },
   token: "synthetic-token",
 });
+class ApiError extends Error {
+  constructor(status) {
+    super("Synthetic HTTP error");
+    this.status = status;
+  }
+}
 function setup(create) {
   const store = new Map();
   const localStorage = {
@@ -29,7 +38,7 @@ function setup(create) {
   const navigator = { onLine: true };
   vm.runInNewContext(code, {
     exports,
-    require: () => ({ entriesApi: { create } }),
+    require: () => ({ entriesApi: { create }, ApiError }),
     crypto: { randomUUID },
     localStorage,
     navigator,
@@ -70,7 +79,9 @@ function setup(create) {
 
   let fail = true,
     attempts = 0;
-  const r = setup(async () => {
+  const retryKeys = [];
+  const r = setup(async (book, payload, token, key) => {
+    retryKeys.push(key);
     attempts++;
     if (fail) throw new TypeError("transport interrupted");
   });
@@ -81,6 +92,8 @@ function setup(create) {
   await r.syncOfflineEntries();
   assert.equal(r.rows().length, 0);
   assert.equal(attempts, 2);
+  assert.equal(retryKeys[0], original);
+  assert.equal(retryKeys[1], original);
 
   let duplicates = 0;
   const d = setup(async () => {
@@ -109,6 +122,37 @@ function setup(create) {
   legacy.navigator.onLine = false;
   assert.equal(await legacy.syncOfflineEntries(), 0);
 
+  // Reload the module against the persisted queue before retrying.
+  const reload = setup(async (book, payload, token, key) => {
+    assert.equal(key, legacy.rows()[0].requestKey);
+    assert.equal(payload.notes, "legacy");
+  });
+  reload.localStorage.setItem(KEY, legacy.localStorage.getItem(KEY));
+  await reload.syncOfflineEntries();
+  assert.equal(reload.rows().length, 0);
+  for (const status of [400, 401, 403, 409, 410, 422]) {
+    let deniedCalls = 0;
+    const denied = setup(async () => {
+      deniedCalls++;
+      throw new ApiError(status);
+    });
+    const id = denied.enqueueOfflineEntry(entry("permanent denial"));
+    await denied.syncOfflineEntries();
+    await denied.syncOfflineEntries();
+    assert.equal(deniedCalls, 1);
+    assert.equal(denied.rows()[0].id, id);
+    assert.equal(denied.rows()[0].blockedStatus, status);
+  }
+  let serviceCalls = 0;
+  const service = setup(async () => {
+    serviceCalls++;
+    throw new ApiError(503);
+  });
+  service.enqueueOfflineEntry(entry("temporary service failure"));
+  await service.syncOfflineEntries();
+  assert.equal(service.rows().length, 1);
+  assert.equal(service.rows()[0].blockedStatus, undefined);
+  assert.equal(serviceCalls, 1);
   const damaged = setup(async () => assert.fail("must not send"));
   for (const raw of ["{damaged", "{}", "[null]"]) {
     damaged.localStorage.setItem(KEY, raw);

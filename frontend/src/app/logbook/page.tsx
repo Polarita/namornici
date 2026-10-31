@@ -3,7 +3,7 @@ import { appPath, API_BASE } from '@/lib/paths';
 
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { syncOfflineEntries } from '@/lib/offline-entries';
+import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { vesselsApi, logbooksApi, entriesApi } from '@/lib/api';
 import Navbar from '@/components/Navbar';
@@ -46,6 +46,7 @@ function LogbookContent() {
   
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [blockedEntries, setBlockedEntries] = useState(0);
   
   // Modals / Quick forms
   const [showVesselForm, setShowVesselForm] = useState(false);
@@ -171,6 +172,7 @@ function LogbookContent() {
     const synchronize = async () => {
       try {
         const sent = await syncOfflineEntries();
+        setBlockedEntries(blockedEntryCount());
         if (sent && token && selectedLogbookId) {
           const entriesList = await entriesApi.list(selectedLogbookId, token!);
           setEntries(entriesList);
@@ -421,6 +423,11 @@ function LogbookContent() {
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col">
       <Navbar />
+      {blockedEntries > 0 && (
+        <p role="alert" className="bg-amber-950 text-amber-200 px-4 py-3">
+          {blockedEntries} zápisů vyžaduje ruční kontrolu po odmítnutí serverem. Data zůstala uložená v tomto prohlížeči; automatické opakování je zastavené.
+        </p>
+      )}
       {/* Header */}
       <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">

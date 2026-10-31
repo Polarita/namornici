@@ -36,3 +36,9 @@ python3 backend/njoror_ingest.py /cesta/ke/slozce
 
 ## 📜 Licencie
 MIT
+
+
+## POL-57: navigace a opakování zápisu
+
+[Serverový kontrakt, online/offline fronta, migrace a limity](docs/entry-idempotency.md).
+Mobilní navigace se zalamuje; opakování se stejným klíčem chrání databázové potvrzení.

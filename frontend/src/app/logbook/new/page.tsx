@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { entriesApi, gpsApi, logbooksApi, ApiError } from '@/lib/api';
-import { enqueueOfflineEntry } from '@/lib/offline-entries';
+import { enqueueOfflineEntry, removePendingEntry } from '@/lib/offline-entries';
 
 function NewLogbookEntryForm() {
   const router = useRouter();
@@ -155,12 +155,22 @@ function NewLogbookEntryForm() {
         return;
       }
 
+      let operationId: string | null = null;
       try {
         const logbook = await logbooksApi.get(logbookId, token);
         if (logbook.vessel_id !== vesselId) {
           throw new ApiError('Deník nepatří k vybranému plavidlu.', 400);
         }
-        await entriesApi.create(logbookId, payload, token);
+        // Persist the exact operation before the first POST. An uncertain commit
+        // survives transport loss/reload without regenerating time, AI or key.
+        operationId = enqueueOfflineEntry({ logbookId, payload, token });
+        try {
+          await entriesApi.create(logbookId, payload, token, operationId);
+          removePendingEntry(operationId);
+        } catch (error) {
+          if (!(error instanceof TypeError)) removePendingEntry(operationId);
+          throw error;
+        }
         setSuccess(true);
         
         setTimeout(() => {
@@ -170,8 +180,9 @@ function NewLogbookEntryForm() {
         // Authorization/validation/server errors remain visible; only a transport
         // failure is eligible for the offline queue. The server rechecks access.
         if (!(err instanceof TypeError)) throw err;
-        // Fallback for network error
-        enqueueOfflineEntry({ logbookId, payload, token });
+        // A failed preflight never posted. An uncertain POST already has its
+        // exact operation persisted and must keep that identity.
+        if (!operationId) enqueueOfflineEntry({ logbookId, payload, token });
         
         setSuccess(true);
         setError('Detekován výpadek spojení. Uloženo offline pro budoucí synchronizaci.');

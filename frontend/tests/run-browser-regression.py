@@ -1,4 +1,4 @@
-"""Run POL-45 against a fresh synthetic API and built Next; no live services.
+"""Run POL-57 against a fresh synthetic API and built Next; no live services.
 
 Build with NEXT_PUBLIC_BASE_PATH=/denik LOGBOOK_API_ORIGIN=http://127.0.0.1:13346.
 Use a task-local Playwright installation via NODE_PATH; see README.md.
@@ -32,6 +32,7 @@ def main():
                for r in manifest['rewrites']['afterFiles'])
     output = Path(os.environ['EVIDENCE_DIR']).resolve()
     output.mkdir(parents=True, exist_ok=True)
+    assert not (output / 'restart-request.json').exists(), 'Use a new evidence directory per run'
     python = os.environ['TEST_PYTHON']
     node = shutil.which('node')
     assert node
@@ -43,7 +44,7 @@ def main():
                 ('PATH', 'HOME', 'LD_LIBRARY_PATH', 'NODE_PATH', 'PLAYWRIGHT_BROWSERS_PATH')
                 if k in os.environ}
     processes = []
-    with tempfile.TemporaryDirectory(prefix='pol45-', dir=os.environ.get('XDG_RUNTIME_DIR')) as tmp:
+    with tempfile.TemporaryDirectory(prefix='pol57-', dir=os.environ.get('XDG_RUNTIME_DIR')) as tmp:
         runtime = Path(tmp)
         jwt = runtime / 'jwt'
         jwt.write_text(secrets.token_urlsafe(48)); jwt.chmod(0o400)
@@ -52,7 +53,19 @@ def main():
                'STORAGE_PATH': str(runtime / 'storage'), 'DEBUG': 'false',
                'SECRET_KEY_FILE': str(jwt), 'REQUIRE_FILE_SECRETS': 'true',
                'AI_ENABLED': 'false', 'ENABLE_TELEGRAM': 'false', 'ENABLE_SPARROW': 'false'}
-        api_code = '''import httpx, uvicorn
+        api_code = '''import httpx, uvicorn, socket, ipaddress
+original_connect = socket.socket.connect
+original_dns = socket.getaddrinfo
+def connect(self, address):
+    if isinstance(address, tuple) and not ipaddress.ip_address(address[0]).is_loopback:
+        raise RuntimeError('Synthetic API external egress forbidden')
+    return original_connect(self, address)
+def dns(host, *args, **kwargs):
+    if host not in ('127.0.0.1', '::1', 'localhost', None):
+        raise RuntimeError('Synthetic API external DNS forbidden')
+    return original_dns(host, *args, **kwargs)
+socket.socket.connect = connect
+socket.getaddrinfo = dns
 async def blocked(*args, **kwargs):
     raise RuntimeError('External integration forbidden in synthetic POL45 runtime')
 httpx.AsyncClient.send = blocked
@@ -85,13 +98,49 @@ uvicorn.run(app, host='127.0.0.1', port=13346, access_log=False)
                             time.sleep(.1)
                     else:
                         raise AssertionError('Task runtime did not become ready')
-                subprocess.run([node, str(FRONTEND / 'tests/browser-regression.cjs')], check=True,
+                browser = subprocess.Popen([node, str(FRONTEND / 'tests/browser-regression.cjs')],
                                env={**safe_env, 'BASE_URL': f'http://127.0.0.1:{NEXT_PORT}',
                                     'EVIDENCE_DIR': str(output), 'TILE_PNG': str(tile)})
                 import sqlite3
+                restart_done = False
+                deadline = time.monotonic() + 240
+                try:
+                    while browser.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise AssertionError('Browser verification exceeded four minutes')
+                        request = output / 'restart-request.json'
+                        if request.exists() and not restart_done:
+                            entry_id = json.loads(request.read_text())['id']
+                            with sqlite3.connect(runtime / 'synthetic.sqlite') as db:
+                                before = db.execute('select id, notes from log_entries where id=?', (entry_id,)).fetchone()
+                                assert before == (entry_id, 'POL57 online lost response')
+                                assert db.execute('select count(*) from entry_create_receipts where entry_id=?', (entry_id,)).fetchone()[0] == 1
+                            processes[0].terminate(); processes[0].wait(timeout=10)
+                            processes[0] = subprocess.Popen([python, '-c', api_code], cwd=runtime,
+                                                           env=env, stdout=log, stderr=log)
+                            for _ in range(100):
+                                try:
+                                    with urllib.request.urlopen(f'http://127.0.0.1:{API_PORT}/healthz', timeout=1) as response:
+                                        assert response.status == 200
+                                    break
+                                except OSError:
+                                    time.sleep(.1)
+                            else:
+                                raise AssertionError('Restarted API unhealthy')
+                            with sqlite3.connect(runtime / 'synthetic.sqlite') as db:
+                                after = db.execute('select id, notes from log_entries where id=?', (entry_id,)).fetchone()
+                                assert after == before
+                            (output / 'restart-ready.json').write_text(json.dumps({'entry_id': entry_id, 'sql_before': before, 'sql_after': after, 'receipt_count': 1, 'api_restarted': True}))
+                            restart_done = True
+                        time.sleep(.05)
+                    assert browser.returncode == 0, 'Browser verification failed'
+                    assert restart_done
+                finally:
+                    if browser.poll() is None:
+                        browser.terminate(); browser.wait(timeout=10)
                 with sqlite3.connect(runtime / 'synthetic.sqlite') as db:
                     rows = db.execute('select notes, count(*) from log_entries group by notes').fetchall()
-                    assert dict(rows) == {'POL45 online form': 1, 'POL45 offline form': 1}, rows
+                    assert dict(rows) == {'POL45 online form': 1, 'POL45 offline form': 1, 'POL57 online lost response': 1, 'POL57 concurrent': 1, 'POL57 intentional separate': 2, 'POL57 other principal': 1, 'POL57 online 360': 1, 'POL57 offline 360': 1, 'POL57 online 1440': 1, 'POL57 offline 1440': 1}, rows
                     assert db.execute('pragma integrity_check').fetchone()[0] == 'ok'
                 (output / 'db-readback.json').write_text(json.dumps({'notes_and_counts': rows, 'integrity_check': 'ok'}, indent=2))
             finally:

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
-import { syncOfflineEntries } from '@/lib/offline-entries';
+import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
 import { vesselsApi, gpsApi, logbooksApi, entriesApi } from '@/lib/api';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -138,6 +138,7 @@ export default function MapPage() {
   const [newPointTime, setNewPointTime] = useState<string>('');
 
   const [mounted, setMounted] = useState(false);
+  const [blockedEntries, setBlockedEntries] = useState(0);
   const [token, setToken] = useState<string | null>(null);
 
   const markersRef = useRef<any[]>([]);
@@ -230,6 +231,7 @@ export default function MapPage() {
     const synchronize = async () => {
       try {
         const sent = await syncOfflineEntries();
+        setBlockedEntries(blockedEntryCount());
         if (sent && token && selectedVesselId) {
           await fetchTrack(selectedVesselId, true);
           await fetchEntries(selectedVesselId);
@@ -652,6 +654,11 @@ export default function MapPage() {
   return (
     <div className="min-h-screen bg-slate-900 flex flex-col lg:h-dvh">
       <Navbar />
+      {blockedEntries > 0 && (
+        <p role="alert" className="bg-amber-950 text-amber-200 px-4 py-3">
+          {blockedEntries} zápisů vyžaduje ruční kontrolu po odmítnutí serverem. Data zůstala uložená v tomto prohlížeči; automatické opakování je zastavené.
+        </p>
+      )}
       {/* Header with Navigation */}
       <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex-shrink-0 flex flex-col gap-4">
         <div className="flex items-center justify-between flex-wrap gap-4">

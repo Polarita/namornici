@@ -43,7 +43,7 @@ export default function Navbar() {
           </Link>
 
           {token && (
-            <nav className="hidden lg:flex items-center space-x-1">
+            <nav aria-label="Hlavní navigace" className="hidden lg:flex items-center space-x-1">
               {navItems.map((item) => {
                 const active = pathname === item.href || pathname.startsWith(item.href + '/');
                 return (
@@ -126,14 +126,14 @@ export default function Navbar() {
 
       {/* Mobile Nav Bar */}
       {token && (
-        <div className="lg:hidden flex overflow-x-auto border-t border-slate-800 px-4 py-2 space-x-2 no-scrollbar">
+        <nav aria-label="Mobilní navigace" className="lg:hidden flex flex-wrap gap-2 border-t border-slate-800 px-4 py-2">
           {navItems.map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + '/');
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center space-x-1 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                className={`flex items-center space-x-1 min-h-11 px-2.5 py-2 rounded-md text-xs font-medium whitespace-nowrap ${
                   active
                     ? 'bg-blue-600/30 text-blue-400 border border-blue-500/30'
                     : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -144,7 +144,7 @@ export default function Navbar() {
               </Link>
             );
           })}
-        </div>
+        </nav>
       )}
     </header>
   );
