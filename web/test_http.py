@@ -30,12 +30,13 @@ def main():
                     assert res.status==200,(path,res.status)
             opener=urllib.request.build_opener(NoRedirect)
             for path in ['/dovolena','/dovolena/']:
-                try:opener.open(urllib.request.Request(base+path+'?source=legacy',headers={'Host':'namornici.online','X-Forwarded-Proto':'https'}))
+                try:opener.open(urllib.request.Request(base+path+'?email=synthetic%40example.invalid&token=synthetic-token&q=private+synthetic+text',headers={'Host':'namornici.online','X-Forwarded-Proto':'https'}))
                 except urllib.error.HTTPError as e:
                     assert e.code==301,(path,e.code)
-                    assert e.headers['Location']=='https://namornici.online/?source=legacy', (path,e.headers['Location'])
+                    assert e.headers['Referrer-Policy']=='no-referrer'
+                    assert e.headers['Location']=='https://namornici.online/', (path,e.headers['Location'])
                 else:raise AssertionError('Missing redirect')
-            print('PASS: 15 pages + 5 support URLs; both legacy homepage variants 301 with query preservation')
+            print('PASS: 15 pages + 5 support URLs; both legacy homepage variants 301 with all query discarded')
         finally:
             proc.terminate();proc.wait(timeout=10)
 if __name__=='__main__':main()

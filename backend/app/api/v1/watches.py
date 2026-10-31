@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select, delete
 
+from app.access import require_logbook, require_vessel, require_related
 from app.database import get_db
 from app.models import WatchGroup, WatchSchedule, Vessel, CrewMember, Logbook
 from app.schemas import (
@@ -23,18 +24,15 @@ async def list_watch_groups(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Check vessel ownership
-    vessel_result = db.execute(select(Vessel).where(Vessel.id == str(vessel_id)))
-    vessel = vessel_result.scalar_one_or_none()
-    if not vessel:
-        raise HTTPException(status_code=404, detail="Vessel not found")
-    if str(vessel.owner_id) != str(current_user.id):
-        raise HTTPException(status_code=403, detail="Not authorized to access this vessel's watch groups")
+    require_vessel(db, vessel_id, current_user)
 
     result = db.execute(
         select(WatchGroup).where(WatchGroup.vessel_id == str(vessel_id))
     )
-    return result.scalars().all()
+    groups = result.scalars().all()
+    for group in groups:
+        require_related(db, WatchGroup, group.id, vessel_id)
+    return groups
 
 
 def format_group_name_with_members(group: WatchGroup, base_name: str | None = None) -> str:
@@ -74,12 +72,9 @@ async def create_watch_group(
         name=data.name
     )
     
-    # Resolve members
+    # Resolve members within this vessel
     if data.member_ids:
-        members_result = db.execute(
-            select(CrewMember).where(CrewMember.id.in_([str(mid) for mid in data.member_ids]))
-        )
-        group.members = list(members_result.scalars().all())
+        group.members = [require_related(db, CrewMember, mid, group.vessel_id) for mid in data.member_ids]
 
     group.name = format_group_name_with_members(group, data.name)
 
@@ -121,13 +116,17 @@ async def list_watch_schedules(
     logbook = db.query(Logbook).filter(Logbook.id == str(logbook_id)).first()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
 
     result = db.execute(
         select(WatchSchedule)
         .where(WatchSchedule.logbook_id == str(logbook_id))
         .order_by(WatchSchedule.start_time.asc())
     )
-    return result.scalars().all()
+    schedules = result.scalars().all()
+    for schedule in schedules:
+        require_related(db, WatchGroup, schedule.watch_group_id, logbook.vessel_id)
+    return schedules
 
 
 @router.post("/schedule", response_model=WatchScheduleResponse, status_code=201)
@@ -139,6 +138,9 @@ async def create_watch_schedule(
     logbook = db.query(Logbook).filter(Logbook.id == str(data.logbook_id)).first()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
+
+    require_related(db, WatchGroup, data.watch_group_id, logbook.vessel_id)
 
     schedule = WatchSchedule(
         logbook_id=str(data.logbook_id),
@@ -148,6 +150,7 @@ async def create_watch_schedule(
         notes=data.notes
     )
     db.add(schedule)
+    require_related(db, WatchGroup, schedule.watch_group_id, logbook.vessel_id)
     db.commit()
     db.refresh(schedule)
     return schedule
@@ -164,12 +167,12 @@ async def update_watch_group(
     if not group:
         raise HTTPException(status_code=404, detail="Watch group not found")
 
+    require_vessel(db, group.vessel_id, current_user, owner_only=True)
     if data.member_ids is not None:
-        members_result = db.execute(
-            select(CrewMember).where(CrewMember.id.in_([str(mid) for mid in data.member_ids]))
-        )
-        group.members = list(members_result.scalars().all())
+        group.members = [require_related(db, CrewMember, mid, group.vessel_id) for mid in data.member_ids]
 
+
+    require_related(db, WatchGroup, group.id, group.vessel_id)
     new_base_name = data.name if data.name is not None else group.name
     group.name = format_group_name_with_members(group, new_base_name)
 
@@ -187,6 +190,7 @@ async def delete_watch_schedule(
     schedule = db.query(WatchSchedule).filter(WatchSchedule.id == str(schedule_id)).first()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule entry not found")
+    logbook = require_logbook(db, schedule.logbook_id, current_user)
 
     db.delete(schedule)
     db.commit()
@@ -203,8 +207,10 @@ async def update_watch_schedule(
     schedule = db.query(WatchSchedule).filter(WatchSchedule.id == str(schedule_id)).first()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule entry not found")
+    logbook = require_logbook(db, schedule.logbook_id, current_user)
 
     if data.watch_group_id is not None:
+        require_related(db, WatchGroup, data.watch_group_id, logbook.vessel_id)
         schedule.watch_group_id = str(data.watch_group_id)
     if data.start_time is not None:
         schedule.start_time = data.start_time
@@ -213,6 +219,7 @@ async def update_watch_schedule(
     if data.notes is not None:
         schedule.notes = data.notes
 
+    require_related(db, WatchGroup, schedule.watch_group_id, logbook.vessel_id)
     db.commit()
     db.refresh(schedule)
     return schedule
@@ -227,7 +234,9 @@ async def generate_auto_schedules(
     logbook = db.query(Logbook).filter(Logbook.id == str(data.logbook_id)).first()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
 
+    require_logbook(db, data.logbook_id, current_user, owner_only=True)
     try:
         result = auto_generate_schedules(
             db=db,

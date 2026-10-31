@@ -8,8 +8,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   ).replace(/\/$/, '');
 
   if (context.url.pathname === '/dovolena/' || context.url.pathname === '/dovolena') {
-    const search = context.url.search || '';
-    return Response.redirect(`${siteBase}/${search}`, 301);
+    return new Response(null, {
+      status: 301,
+      headers: { Location: `${siteBase}/`, 'Referrer-Policy': 'no-referrer' },
+    });
   }
 
   const response = await next();

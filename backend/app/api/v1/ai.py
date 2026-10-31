@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.config import settings
+from app.access import require_logbook
 from app.database import get_db
 from app.models import GpsPoint, Logbook
 from app.schemas import AiGenerateRequest, AiGenerateResponse
@@ -26,6 +27,10 @@ async def generate_entry(
     logbook = result.scalar_one_or_none()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
+
+    if not settings.AI_ENABLED:
+        raise HTTPException(503, "AI is disabled")
 
     # Get GPS points for the time range using the logbook's vessel_id
     query = select(GpsPoint).where(GpsPoint.vessel_id == logbook.vessel_id)
@@ -82,6 +87,8 @@ async def voice_to_log(
     current_user=Depends(get_current_user),
 ):
     """Transcribe and format voice note into structured text using Gemini Audio API."""
+    if not settings.AI_ENABLED:
+        raise HTTPException(503, "AI is disabled")
     mime_type = file.content_type
     if not mime_type or not mime_type.startswith("audio/"):
         filename = file.filename.lower() if file.filename else ""

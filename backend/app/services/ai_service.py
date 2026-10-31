@@ -4,6 +4,8 @@ from app.config import settings
 
 async def call_llm(prompt: str) -> str:
     """Call Google Gemini API directly, falling back to OpenRouter API."""
+    if not settings.AI_ENABLED:
+        raise RuntimeError("AI is disabled")
     # 1. Try Google Gemini API directly
     if settings.GOOGLE_API_KEY:
         try:
@@ -190,6 +192,8 @@ Odpovídej v jazyce: {language}
 
 async def transcribe_voice_note(audio_bytes: bytes, mime_type: str) -> str:
     """Transcribe and format an audio recording using Google Gemini API."""
+    if not settings.AI_ENABLED:
+        raise RuntimeError("AI is disabled")
     google_key = settings.GOOGLE_API_KEY
     if not google_key:
         raise ValueError("GOOGLE_API_KEY is not configured.")

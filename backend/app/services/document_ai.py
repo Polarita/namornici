@@ -611,6 +611,8 @@ def parse_crew_from_text_or_rows(rows_or_text: List[List[str]]) -> List[Dict[str
 
 def process_voyage_document_ai(db: Session, doc_id: str) -> Dict[str, Any]:
     """Intelligently analyzes a voyage document/folder/URL purely using Gemini 3.6 Flash AI."""
+    if not settings.AI_ENABLED:
+        return {"status": "disabled"}
     doc = db.query(VoyageDocument).filter(VoyageDocument.id == str(doc_id)).first()
     if not doc:
         return {"status": "error", "message": "Document not found"}

@@ -3,6 +3,7 @@ import node from '@astrojs/node';
 
 export default defineConfig({
   site: process.env.PUBLIC_SITE_URL || 'https://namornici.online',
+  compressHTML: true, // Preserve inline whitespace across the Astro 7 compiler upgrade.
   trailingSlash: 'ignore',
   output: 'server',
   adapter: node({

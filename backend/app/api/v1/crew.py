@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import select, delete
 
+from app.access import require_vessel
 from app.database import get_db
 from app.models import CrewMember, Vessel
 from app.schemas import CrewMemberCreate, CrewMemberUpdate, CrewMemberResponse
@@ -18,13 +19,7 @@ async def list_crew(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Check if vessel exists and user has access
-    vessel_result = db.execute(select(Vessel).where(Vessel.id == str(vessel_id)))
-    vessel = vessel_result.scalar_one_or_none()
-    if not vessel:
-        raise HTTPException(status_code=404, detail="Vessel not found")
-    if str(vessel.owner_id) != str(current_user.id):
-        raise HTTPException(status_code=403, detail="Not authorized to access this vessel's crew")
+    require_vessel(db, vessel_id, current_user)
 
     result = db.execute(
         select(CrewMember).where(CrewMember.vessel_id == str(vessel_id))

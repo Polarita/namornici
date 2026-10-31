@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from app.access import require_logbook
 from app.database import get_db
 from app.models import AisTarget, Logbook, GpsPoint
 from app.schemas import AisTargetCreate, AisTargetResponse
@@ -29,6 +30,7 @@ async def report_ais_target(
     logbook = result.scalar_one_or_none()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
 
     # 2. Get our vessel's latest GPS position
     gps_result = db.execute(
@@ -91,6 +93,7 @@ async def get_ais_targets(
     db: Session = Depends(get_db),
 ):
     """Get all AIS targets recorded for a given logbook."""
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(
         select(AisTarget)
         .where(AisTarget.logbook_id == str(logbook_id))

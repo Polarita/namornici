@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select, delete
 
+from app.access import require_vessel, accessible_vessel_ids
 from app.database import get_db
 from app.models import Vessel, GpsPoint
 from app.schemas import VesselCreate, VesselResponse
@@ -18,7 +19,7 @@ async def list_vessels(
     db: Session = Depends(get_db),
 ):
     result = db.execute(
-        select(Vessel).where(Vessel.owner_id == str(current_user.id))
+        select(Vessel).where(Vessel.id.in_(accessible_vessel_ids(db, current_user)))
     )
     return result.scalars().all()
 
@@ -41,11 +42,7 @@ async def get_vessel(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    result = db.execute(select(Vessel).where(Vessel.id == str(vessel_id)))
-    vessel = result.scalar_one_or_none()
-    if not vessel:
-        raise HTTPException(status_code=404, detail="Vessel not found")
-    return vessel
+    return require_vessel(db, vessel_id, current_user)
 
 
 @router.put("/{vessel_id}", response_model=VesselResponse)

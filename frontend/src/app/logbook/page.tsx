@@ -1,9 +1,9 @@
 'use client';
 import { appPath, API_BASE } from '@/lib/paths';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { vesselsApi, logbooksApi, entriesApi } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 
@@ -33,7 +33,8 @@ interface LogbookEntry {
   is_locked: boolean;
 }
 
-export default function LogbookPage({ searchParams }: { searchParams?: { showForm?: string } }) {
+function LogbookContent() {
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [vessels, setVessels] = useState<Vessel[]>([]);
   const [logbooks, setLogbooks] = useState<Logbook[]>([]);
@@ -69,7 +70,7 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
   }, []);
 
   useEffect(() => {
-    if (searchParams?.showForm === 'true') {
+    if (searchParams.get('showForm') === 'true') {
       setShowLogbookForm(true);
     }
   }, [searchParams]);
@@ -981,4 +982,8 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
       )}
     </div>
   );
+}
+
+export default function LogbookPage() {
+  return <Suspense fallback={<p>Načítám deník...</p>}><LogbookContent /></Suspense>;
 }

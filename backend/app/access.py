@@ -1,7 +1,7 @@
-"""Object access checks shared by logbook, entry, GPS and export routes."""
+"""Object access checks. Public voyage visibility never grants private object access."""
 from fastapi import HTTPException
 from sqlalchemy import or_
-from app.models import Logbook, Vessel, CrewMember
+from app.models import Logbook, Vessel, CrewMember, WatchGroup
 
 
 def require_vessel(db, vessel_id, user, *, owner_only=False):
@@ -30,3 +30,22 @@ def require_logbook(db, logbook_id, user=None, *, public=False, owner_only=False
             raise HTTPException(403, "Logbook has no authorized vessel")
         require_vessel(db, logbook.vessel_id, user, owner_only=owner_only)
     return logbook
+
+
+def accessible_vessel_ids(db, user):
+    owned = db.query(Vessel.id).filter(Vessel.owner_id == str(user.id))
+    crew = db.query(CrewMember.vessel_id).filter(CrewMember.user_id == str(user.id))
+    return {row[0] for row in owned.union(crew).all()}
+
+
+def require_related(db, model, object_id, vessel_id):
+    """Resolve a submitted foreign key and keep it within the authorized vessel."""
+    obj = db.get(model, str(object_id))
+    if obj is None:
+        raise HTTPException(404, "Related object not found")
+    if obj.vessel_id != str(vessel_id):
+        raise HTTPException(403, "Related object belongs to another vessel")
+    if isinstance(obj, WatchGroup):
+        for member in obj.members:
+            require_related(db, CrewMember, member.id, vessel_id)
+    return obj

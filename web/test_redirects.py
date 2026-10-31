@@ -17,11 +17,12 @@ with tempfile.TemporaryDirectory(prefix='pol31-caddy-') as tmp:
             else:raise AssertionError('Caddy candidate did not start')
             opener=urllib.request.build_opener(NoRedirect)
             for source,target in json.loads((ROOT/'deploy/namornici/legacy-redirects.json').read_text()).items():
-                for query in ('','?source=legacy&x=1'):
+                for query in ('', '?email=synthetic%40example.invalid&token=synthetic-token&q=private+synthetic+text', '?unknown=synthetic&source=legacy'):
                     try:opener.open(f'http://127.0.0.1:{port}'+source+query)
                     except urllib.error.HTTPError as e:
                         assert e.code==301,(source,e.code)
-                        assert e.headers['Location']=='https://namornici.online'+target+query,(source,e.headers['Location'])
+                        assert e.headers['Referrer-Policy']=='no-referrer'
+                        assert e.headers['Location']=='https://namornici.online'+target,(source,e.headers['Location'])
                     else:raise AssertionError(source)
-            print('PASS: all 30 legacy URL variants return per-page 301; empty and nonempty query preserved (60 requests)')
+            print('PASS: all 30 legacy URL variants return per-page 301; empty/sensitive/unknown query discarded (90 requests)')
         finally:p.terminate();p.wait(timeout=10)

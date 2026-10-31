@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from app.access import require_logbook
 from app.database import get_db
 from app.models import GeofenceZone, Logbook
 from app.schemas import GeofenceZoneCreate, GeofenceZoneResponse
@@ -24,6 +25,7 @@ async def create_geofence_zone(
     logbook = result.scalar_one_or_none()
     if not logbook:
         raise HTTPException(status_code=404, detail="Logbook not found")
+    require_logbook(db, logbook.id, current_user)
 
     # Validate inputs based on zone type definition
     if data.polygon_coordinates is None:
@@ -64,6 +66,7 @@ async def list_geofence_zones(
     db: Session = Depends(get_db),
 ):
     """Retrieve all geofence perimeters configured for a logbook."""
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(
         select(GeofenceZone)
         .where(GeofenceZone.logbook_id == str(logbook_id))
@@ -83,6 +86,7 @@ async def delete_geofence_zone(
     zone = result.scalar_one_or_none()
     if not zone:
         raise HTTPException(status_code=404, detail="Geofence zone not found")
+    require_logbook(db, zone.logbook_id, current_user)
 
     db.delete(zone)
     db.commit()
@@ -100,6 +104,7 @@ async def toggle_geofence_zone(
     zone = result.scalar_one_or_none()
     if not zone:
         raise HTTPException(status_code=404, detail="Geofence zone not found")
+    require_logbook(db, zone.logbook_id, current_user)
 
     zone.is_active = not zone.is_active
     db.commit()
@@ -118,5 +123,6 @@ async def verify_position(
     Evaluate the given GPS coordinate against all active geofences of the logbook.
     Returns a list of triggered alerts/notifications.
     """
+    require_logbook(db, logbook_id, current_user)
     alerts = evaluate_active_geofences(str(logbook_id), lat, lng, db)
     return {"alerts": alerts}

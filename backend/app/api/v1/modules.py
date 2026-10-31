@@ -40,6 +40,8 @@ async def install_module(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if current_user.role != "admin":
+        raise HTTPException(403, "Module administration requires admin role")
     result = db.execute(select(Module).where(Module.id == str(module_id)))
     module = result.scalar_one_or_none()
     if not module:
@@ -55,6 +57,8 @@ async def activate_module(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if current_user.role != "admin":
+        raise HTTPException(403, "Module administration requires admin role")
     result = db.execute(select(Module).where(Module.id == str(module_id)))
     module = result.scalar_one_or_none()
     if not module:
@@ -70,6 +74,8 @@ async def deactivate_module(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if current_user.role != "admin":
+        raise HTTPException(403, "Module administration requires admin role")
     result = db.execute(select(Module).where(Module.id == str(module_id)))
     module = result.scalar_one_or_none()
     if not module:

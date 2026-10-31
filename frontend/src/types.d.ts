@@ -1,1 +1,1 @@
-declare module 'maplibre-gl';
+// MapLibre supplies its own TypeScript declarations.
