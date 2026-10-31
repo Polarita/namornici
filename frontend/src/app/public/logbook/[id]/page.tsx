@@ -151,7 +151,7 @@ export default function PublicLogbookViewPage() {
         setEntries(entriesData as unknown as LogEntry[]);
         
         // Fetch track for the vessel
-        const gpsData = await publicApi.getGpsTrack(logData.vessel_id);
+        const gpsData = await publicApi.getGpsTrack(logData.id);
         const sortedGps = [...gpsData].sort(
           (a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime()
         );

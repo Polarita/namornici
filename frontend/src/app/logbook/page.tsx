@@ -1,4 +1,5 @@
 'use client';
+import { appPath, API_BASE } from '@/lib/paths';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -358,15 +359,15 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
   };
 
   const handleExportPDF = () => {
-    downloadExportFile(`/api/v1/export/pdf/${selectedLogbookId}`, `logbook_${selectedLogbookId}.pdf`);
+    downloadExportFile(`${API_BASE}/export/pdf/${selectedLogbookId}`, `logbook_${selectedLogbookId}.pdf`);
   };
 
   const handleExportGPX = () => {
-    downloadExportFile(`/api/v1/export/gpx/${selectedLogbookId}`, `track_${selectedLogbookId}.gpx`);
+    downloadExportFile(`${API_BASE}/export/gpx/${selectedLogbookId}`, `track_${selectedLogbookId}.gpx`);
   };
 
   const handleExportCSV = () => {
-    downloadExportFile(`/api/v1/export/csv/${selectedLogbookId}`, `logbook_${selectedLogbookId}.csv`);
+    downloadExportFile(`${API_BASE}/export/csv/${selectedLogbookId}`, `logbook_${selectedLogbookId}.csv`);
   };
 
   const copyToClipboard = (text: string) => {
@@ -396,10 +397,7 @@ export default function LogbookPage({ searchParams }: { searchParams?: { showFor
 
   const getTailscaleShareUrl = (logbookId: string) => {
     if (typeof window === 'undefined') return '';
-    const port = window.location.port ? `:${window.location.port}` : '';
-    const protocol = window.location.protocol;
-    const tailscaleIp = process.env.NEXT_PUBLIC_TAILSCALE_IP || '100.76.175.109';
-    return `${protocol}//${tailscaleIp}${port}/public/logbook/${logbookId}`;
+    return `${window.location.origin}${appPath(`/public/logbook/${logbookId}`)}`;
   };
 
   const handleShareLogbook = () => {

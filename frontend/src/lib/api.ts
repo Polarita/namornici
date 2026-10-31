@@ -1,5 +1,5 @@
 // API client for Logbook backend
-const API_BASE = '/api/v1';
+import { API_BASE, appPath } from './paths';
 
 interface FetchOptions {
   method?: string;
@@ -57,8 +57,8 @@ async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Prom
       if (typeof window !== 'undefined') {
         localStorage.removeItem('token');
         localStorage.removeItem('refresh_token');
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
+        if (window.location.pathname !== appPath('/login')) {
+          window.location.href = appPath('/login');
         }
       }
     }
@@ -307,7 +307,7 @@ export const publicApi = {
 
   listEntries: (logbookId: string) => apiFetch<Array<Record<string, any>>>(`/entries/public/logbook/${logbookId}`),
 
-  getGpsTrack: (vesselId: string) => apiFetch<Array<Record<string, any>>>(`/gps/public/vessel/${vesselId}`),
+  getGpsTrack: (logbookId: string) => apiFetch<Array<Record<string, any>>>(`/gps/public/logbook/${logbookId}`),
 };
 
 // Documents API (AI Attachments & Folders)
@@ -330,7 +330,7 @@ export const documentsApi = {
 
   uploadFile: async (formData: FormData, token: string) => {
     const activeToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') || '' : '');
-    const res = await fetch('/api/v1/documents/upload', {
+    const res = await fetch(`${API_BASE}/documents/upload`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${activeToken}`,

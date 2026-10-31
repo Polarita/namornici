@@ -10,6 +10,7 @@ from fpdf.fonts import FontFace
 from app.database import get_db
 from app.models import Logbook, LogEntry
 from app.api.v1.auth import get_current_user
+from app.access import require_logbook
 
 router = APIRouter()
 
@@ -35,6 +36,7 @@ async def export_pdf(
     db: Session = Depends(get_db),
 ):
     """Export logbook as PDF."""
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
     logbook = result.scalar_one_or_none()
     if not logbook:
@@ -61,6 +63,7 @@ async def export_gpx(
     db: Session = Depends(get_db),
 ):
     """Export logbook track as GPX."""
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(
         select(LogEntry)
         .where(LogEntry.logbook_id == str(logbook_id))
@@ -84,6 +87,7 @@ async def export_csv(
     db: Session = Depends(get_db),
 ):
     """Export logbook as CSV."""
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(
         select(LogEntry)
         .where(LogEntry.logbook_id == str(logbook_id))

@@ -1,0 +1,136 @@
+{
+  "repository": "Polarita/polarita",
+  "commit": "61fb68a49c3044511513c8a49698f394707b7c49",
+  "branch": "www-polarita-ux-2026-10-06",
+  "source": "chats/Dovolena",
+  "files": {
+    "astro-dovolena/astro.config.mjs": {
+      "sha256": "d69a19e7e932273a474036418c6e7763c2f8db4ae3a543fd70c476e676afba7a",
+      "target": "web/astro-dovolena/astro.config.mjs"
+    },
+    "astro-dovolena/package-lock.json": {
+      "sha256": "b3327c8240be08ad4abbc859753983ebbe652ed84fbf66a158693eb3b079c8cd",
+      "target": "web/astro-dovolena/package-lock.json"
+    },
+    "astro-dovolena/package.json": {
+      "sha256": "43842d7408722fa88a0cf33d66a9b5ce796eb66a469aaed24a38ee1b42469243",
+      "target": "web/astro-dovolena/package.json"
+    },
+    "astro-dovolena/public/assets/holiday-map.js": {
+      "sha256": "3131db082586d20e08b57bb6ee711ef25b65d59e16e69be6511f78371cbb2790",
+      "target": "web/astro-dovolena/public/assets/holiday-map.js"
+    },
+    "astro-dovolena/public/assets/polarita-logo.svg": {
+      "sha256": "6b873f031b30c9c924094b00cf2feb5bd913db871d1f363e227c1d122b899215",
+      "target": "web/astro-dovolena/public/assets/polarita-logo.svg"
+    },
+    "astro-dovolena/public/robots.txt": {
+      "sha256": "58ff85dc23cc0dd0595cb41a542bc8cd85ad92da5196809651de6f052379c1f2",
+      "target": "web/astro-dovolena/public/robots.txt"
+    },
+    "astro-dovolena/src/data/voyages/chorvatsko-2021.html": {
+      "sha256": "55ee8533daa64db67bee57fb49b23b6f4112137035be5d944b26604ed421fbc6",
+      "target": "web/astro-dovolena/src/data/voyages/chorvatsko-2021.html"
+    },
+    "astro-dovolena/src/data/voyages/chorvatsko-2023.html": {
+      "sha256": "311cbfbd1060044d4fa18ae780e390ee7d8fa321cb7541daf6eb37cab9fcc574",
+      "target": "web/astro-dovolena/src/data/voyages/chorvatsko-2023.html"
+    },
+    "astro-dovolena/src/data/voyages/holandsko-2019.html": {
+      "sha256": "82c12c0b64b96596432067182df0c4b68fc2842f4e1564e30062b3185bad282f",
+      "target": "web/astro-dovolena/src/data/voyages/holandsko-2019.html"
+    },
+    "astro-dovolena/src/data/voyages/italie-2021.html": {
+      "sha256": "58cd9a39a46281d41b635890d34b9748d87568df1024eb603259d391a368012d",
+      "target": "web/astro-dovolena/src/data/voyages/italie-2021.html"
+    },
+    "astro-dovolena/src/data/voyages/kalendar-kontakty.html": {
+      "sha256": "335f47fbb1f4f3f9b1d45575e07f3cc733095ee2cb8834c632ce0693f5181d9c",
+      "target": "web/astro-dovolena/src/data/voyages/kalendar-kontakty.html"
+    },
+    "astro-dovolena/src/data/voyages/kanarske-ostrovy-2024.html": {
+      "sha256": "dcd2cdd7bf334f3daf2b9e1d6b8550aa6561069e2487bd88b18d982c91ef6fbf",
+      "target": "web/astro-dovolena/src/data/voyages/kanarske-ostrovy-2024.html"
+    },
+    "astro-dovolena/src/data/voyages/kapverdy-2024.html": {
+      "sha256": "e946f27b8332baf41407309f79684ef35cbb4f0e8fc723f58f4dbdf6935f1b36",
+      "target": "web/astro-dovolena/src/data/voyages/kapverdy-2024.html"
+    },
+    "astro-dovolena/src/data/voyages/karibik-2022.html": {
+      "sha256": "0994417e7e64ea5b22251b009528606f83cdebdf8e9dad744de1659624beb67b",
+      "target": "web/astro-dovolena/src/data/voyages/karibik-2022.html"
+    },
+    "astro-dovolena/src/data/voyages/karibik-2025.html": {
+      "sha256": "068417effbb7f3f5bd8e2f098373413366463d3ab97c4f16a02071025dd23910",
+      "target": "web/astro-dovolena/src/data/voyages/karibik-2025.html"
+    },
+    "astro-dovolena/src/data/voyages/recko-2020.html": {
+      "sha256": "750a838d5c8b7493889d3947a4e3344ab7aae74635863b2db92bdd31b41accc2",
+      "target": "web/astro-dovolena/src/data/voyages/recko-2020.html"
+    },
+    "astro-dovolena/src/data/voyages/recko-2024.html": {
+      "sha256": "78ad290bed8c1d63f31415662a443b5e4764de959a70555161c4fef40a9605f0",
+      "target": "web/astro-dovolena/src/data/voyages/recko-2024.html"
+    },
+    "astro-dovolena/src/data/voyages/recko-lefkada-2026.html": {
+      "sha256": "93e58586aebe25a553c24212fdea30b1da5d44438e20ee1a7266ee91ce02e8c9",
+      "target": "web/astro-dovolena/src/data/voyages/recko-lefkada-2026.html"
+    },
+    "astro-dovolena/src/data/voyages/sophia-logbook.html": {
+      "sha256": "5a21441e00d54f64b5df773e7c4a3f4fa5ccdfa84ec1e785faa1e7d973dd36f9",
+      "target": "web/astro-dovolena/src/data/voyages/sophia-logbook.html"
+    },
+    "astro-dovolena/src/data/voyages/thajsko-2023.html": {
+      "sha256": "bb21f80609f10a6e147ab99b52b8aa0d7e5f18aee1205ef75eee8a2f2ee99620",
+      "target": "web/astro-dovolena/src/data/voyages/thajsko-2023.html"
+    },
+    "astro-dovolena/src/layouts/SailingLayout.astro": {
+      "sha256": "0540575464176f397fd189d4a7a9ba6bf665a5a1f118068b4312cc04b6672a84",
+      "target": "web/astro-dovolena/src/layouts/SailingLayout.astro"
+    },
+    "astro-dovolena/src/lib/sailing-data.ts": {
+      "sha256": "5f3206a800dc4670712682c40d67efd1d548d28e3c7fe0674434ff39a0d62ef9",
+      "target": "web/astro-dovolena/src/lib/sailing-data.ts"
+    },
+    "astro-dovolena/src/middleware.ts": {
+      "sha256": "788dc68d96ff123a0dc7b4ebb38ac758a221781c0bdef1cfc7b3678a3a4494b2",
+      "target": "web/astro-dovolena/src/middleware.ts"
+    },
+    "astro-dovolena/src/pages/[slug]/index.astro": {
+      "sha256": "9a4aee01bd555b2b2e65828b41cc09fa7fe4825e30909717d8436663b88ba19e",
+      "target": "web/astro-dovolena/src/pages/[slug]/index.astro"
+    },
+    "astro-dovolena/src/pages/healthz.ts": {
+      "sha256": "e96c57e1ba7927a72b57d5cc73e723292355c6b1ffbc8419db6803f0c020aa38",
+      "target": "web/astro-dovolena/src/pages/healthz.ts"
+    },
+    "astro-dovolena/src/pages/index.astro": {
+      "sha256": "6960e3efc39abc9f2a5a8a2b80345992bdc491bf8c28d1421d166ad072214f9c",
+      "target": "web/astro-dovolena/src/pages/index.astro"
+    },
+    "astro-dovolena/src/pages/kalendar-kontakty/index.astro": {
+      "sha256": "8b0e60adba615f83caa1983875846bf774afcaca4a448501576b79b15753f103",
+      "target": "web/astro-dovolena/src/pages/kalendar-kontakty/index.astro"
+    },
+    "astro-dovolena/src/pages/mapa/index.astro": {
+      "sha256": "2f0f50c2ef94faca000c10ef5572c9cd8a574ee7711bddb3c49a3bcc82286922",
+      "target": "web/astro-dovolena/src/pages/mapa/index.astro"
+    },
+    "astro-dovolena/src/pages/sitemap.xml.ts": {
+      "sha256": "679b1740159bd553cd124228a496f1e421d12d0d4849667561211a58c5ca0d91",
+      "target": "web/astro-dovolena/src/pages/sitemap.xml.ts"
+    },
+    "astro-dovolena/src/styles/holiday.css": {
+      "sha256": "5fefd78f5c1aa6ac4c5d999f5143abab495fc5681980f93d81bb4f1c9311ca0e",
+      "target": "web/astro-dovolena/src/styles/holiday.css"
+    },
+    "astro-dovolena/tsconfig.json": {
+      "sha256": "974b0a3b37e52f3649d9df63e72e374794e9e797c8ae61eca4812f844406f7ef",
+      "target": "web/astro-dovolena/tsconfig.json"
+    },
+    "test_astro_dovolena.py": {
+      "sha256": "d3c4bc3ddf5b39123441be551f4b39d3d66dae207388e8a7e8321b9f6c327c7d",
+      "target": "web/test_astro_dovolena.py"
+    }
+  }
+}

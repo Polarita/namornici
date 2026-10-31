@@ -1,0 +1,75 @@
+---
+export const prerender = true;
+import SailingLayout from '../../layouts/SailingLayout.astro';
+import { VOYAGE_PAGES, loadVoyageHtml, loadSophiaLogbookHtml, type SailingPageMeta } from '../../lib/sailing-data';
+
+export function getStaticPaths() {
+  return VOYAGE_PAGES.map((page) => ({
+    params: { slug: page.slug },
+    props: { page },
+  }));
+}
+
+interface Props {
+  page: SailingPageMeta;
+}
+
+const { page } = Astro.props;
+const htmlContent = loadVoyageHtml(page.slug);
+const logbookHtml = page.id === 1303 ? loadSophiaLogbookHtml() : '';
+const videos = page.videos || [];
+---
+<SailingLayout page={page}>
+  <section class="sail-subhero">
+    <div class="sail-wrap">
+      <a href="/">← Všechny plavby</a>
+      <p class="sail-eyebrow">JACHTY A PLACHTY</p>
+      <h1>{page.heading}</h1>
+      <p>Trasy, videa a zápisky z paluby na jednom místě.</p>
+    </div>
+  </section>
+  <div class="sail-wrap sail-reading">
+    <section class="sail-videos" aria-labelledby="sail-videos-title">
+      <p class="sail-eyebrow">JACHTY A PLACHTY NA YOUTUBE</p>
+      <h2 id="sail-videos-title">{videos.length ? 'Znovu na palubě' : 'Další zážitky na videu'}</h2>
+      {videos.length ? (
+        <>
+          <p>Pusťte si vzpomínky z této cesty. Videa se otevřou na YouTube.</p>
+          <div class="sail-video-grid">
+            {videos.map((v) => (
+              <a class="sail-video-link" href={`https://www.youtube.com/watch?v=${v.youtubeId}`}>
+                <span class="sail-video-play" aria-hidden="true">▶</span>
+                <span>
+                  <small>{v.badge}</small>
+                  <strong>{v.title}</strong>
+                  <span>Přehrát na YouTube ↗</span>
+                </span>
+              </a>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p>Video z této plavby tu zatím není přiřazené. Na našem kanálu najdete filmy z dalších cest.</p>
+      )}
+      <p class="sail-video-channel">
+        <a href="https://www.youtube.com/@Jachtyaplachty-b2r">Všechna videa · Jachty a plachty ↗</a>
+      </p>
+    </section>
+
+    {logbookHtml && <Fragment set:html={logbookHtml} />}
+
+    <div class="sail-archive-note">
+      {page.isNewVoyage
+        ? 'Přehled uskutečněné plavby, odkazy na námořní mapy oblasti a filmový záznam z paluby.'
+        : 'Archiv plánů a podkladů. Uvedené termíny, ceny a trasy zachycují původní přípravu cesty; nejde o aktuální nabídku zájezdu.'}
+    </div>
+
+    <div class="sail-original" set:html={htmlContent} />
+
+    <nav class="sail-subnav-bottom" aria-label="Rozcestník sekce Dovolená">
+      <a href="/#plavby">← Všechny plavby (2019–2026)</a>
+      <a href="/mapa/">Mapy našich cest</a>
+      <a href="/kalendar-kontakty/">Kalendář a kontakty</a>
+    </nav>
+  </div>
+</SailingLayout>

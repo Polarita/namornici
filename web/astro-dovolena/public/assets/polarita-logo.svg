@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Logo Jachty a plachty">
+  <rect width="128" height="128" rx="20" fill="#173e55"/>
+  <path d="M64 22v68M60 28L32 82h28zM68 36l26 46H68z" fill="#fff9e8" stroke="#fff9e8" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M26 92h76l-12 14H38z" fill="#ff826c"/>
+</svg>

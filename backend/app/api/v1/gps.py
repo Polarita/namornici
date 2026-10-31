@@ -3,12 +3,13 @@ from uuid import UUID
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, or_, not_, exists
 
 from app.database import get_db
-from app.models import GpsPoint
+from app.models import GpsPoint, Logbook
 from app.schemas import GpsPointCreate, GpsPointResponse
 from app.api.v1.auth import get_current_user
+from app.access import require_vessel, require_logbook
 
 router = APIRouter()
 
@@ -19,7 +20,10 @@ async def add_gps_point(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    point = GpsPoint(**data.model_dump())
+    require_vessel(db, data.vessel_id, current_user)
+    dump = data.model_dump()
+    dump["vessel_id"] = str(data.vessel_id)
+    point = GpsPoint(**dump)
     db.add(point)
     db.flush()
     return point
@@ -33,6 +37,7 @@ async def get_gps_track(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_vessel(db, vessel_id, current_user)
     query = select(GpsPoint).where(GpsPoint.vessel_id == str(vessel_id))
     if start:
         query = query.where(GpsPoint.timestamp >= start)
@@ -49,6 +54,7 @@ async def get_latest_position(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_vessel(db, vessel_id, current_user)
     result = db.execute(
         select(GpsPoint)
         .where(GpsPoint.vessel_id == str(vessel_id))
@@ -114,6 +120,7 @@ async def import_nmea_data(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_vessel(db, data.vessel_id, current_user)
     points = []
     for line in data.nmea_data.split('\n'):
         line = line.strip()
@@ -150,15 +157,40 @@ async def import_nmea_data(
     return points
 
 
+def public_track(db, logbook_id):
+    logbook = require_logbook(db, logbook_id, public=True)
+    if not logbook.vessel_id or not logbook.started_at:
+        raise HTTPException(409, "Public GPS requires a vessel and a voyage start time")
+    end = logbook.ended_at or datetime.utcnow()
+    # GPS points have no logbook_id. Never expose points covered by a private
+    # voyage on the same vessel, including ambiguous undated private voyages.
+    private_overlap = exists(select(Logbook.id).where(
+        Logbook.vessel_id == logbook.vessel_id,
+        or_(Logbook.is_public.is_(False), Logbook.is_public.is_(None)),
+        or_(Logbook.started_at.is_(None), Logbook.started_at <= GpsPoint.timestamp),
+        or_(Logbook.ended_at.is_(None), Logbook.ended_at >= GpsPoint.timestamp),
+    ))
+    return db.execute(select(GpsPoint).where(
+        GpsPoint.vessel_id == logbook.vessel_id,
+        GpsPoint.timestamp >= logbook.started_at, GpsPoint.timestamp <= end,
+        not_(private_overlap),
+    ).order_by(GpsPoint.timestamp)).scalars().all()
+
+
+@router.get("/public/logbook/{logbook_id}", response_model=list[GpsPointResponse])
+async def get_public_logbook_track(logbook_id: UUID, db: Session = Depends(get_db)):
+    return public_track(db, logbook_id)
+
+
 @router.get("/public/vessel/{vessel_id}", response_model=list[GpsPointResponse])
 async def get_public_gps_track(
-    vessel_id: UUID,
-    db: Session = Depends(get_db),
+    vessel_id: UUID, logbook_id: UUID, db: Session = Depends(get_db),
 ):
-    """Get GPS points for public viewing."""
-    query = select(GpsPoint).where(GpsPoint.vessel_id == str(vessel_id)).order_by(GpsPoint.timestamp)
-    result = db.execute(query)
-    return result.scalars().all()
+    """Compatibility route requires explicit voyage scope; no vessel-wide dump."""
+    logbook = require_logbook(db, logbook_id, public=True)
+    if logbook.vessel_id != str(vessel_id):
+        raise HTTPException(403, "Vessel does not belong to this logbook")
+    return public_track(db, logbook_id)
 
 
 @router.delete("/{point_id}")

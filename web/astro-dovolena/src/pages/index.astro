@@ -1,0 +1,103 @@
+---
+export const prerender = true;
+import SailingLayout from '../layouts/SailingLayout.astro';
+import { SAILING_PAGES, VOYAGE_PAGES } from '../lib/sailing-data';
+
+const page = SAILING_PAGES.find((p) => p.id === 126)!;
+---
+<SailingLayout page={page}>
+  <section class="sail-hero">
+    <div class="sail-wrap sail-hero-grid">
+      <div>
+        <p class="sail-eyebrow">SLANÝ VZDUCH · DOBRÁ PARTA · SPOLEČNÉ ZÁŽITKY</p>
+        <h1>Vítr do plachet.<br><span>Zážitky do života.</span></h1>
+        <p class="sail-lead">Vítejte u našich cest za mořem. Najdete tu kroniku dvanácti plaveb od roku 2019, lodní deníky, námořní mapy, videa z paluby a informace, které drží naši partu na jednom kurzu.</p>
+        <div class="sail-actions">
+          <a class="sail-button" href="#plavby">Vybrat plavbu <span aria-hidden="true">↗</span></a>
+          <a class="sail-secondary" href="#z-paluby">Život na palubě ↓</a>
+        </div>
+        <p class="sail-note">Nasednout. Odvázat lana. A užít si cestu.</p>
+      </div>
+      <div class="sail-art" role="img" aria-label="Ilustrace plachetnice na tyrkysovém moři se sluncem a ostrovem">
+        <svg viewBox="0 0 600 480" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect width="600" height="480" rx="40" fill="#bcefeb"/>
+          <circle cx="465" cy="100" r="58" fill="#ffd35c"/>
+          <path d="M0 306Q90 245 185 306T400 306T600 285V480H0Z" fill="#63cfcb"/>
+          <path d="M415 305l74-118 111 118" fill="#218c80"/>
+          <path d="M455 244l34-57 40 65-37-16Z" fill="#e8f3c8"/>
+          <path d="M0 365Q90 332 185 365T400 365T600 345V480H0Z" fill="#169fa9"/>
+          <path d="M282 87v241" stroke="#173e55" stroke-width="7" stroke-linecap="round"/>
+          <path d="M267 110L137 292h130Z" fill="#fff9e8"/>
+          <path d="M300 137l105 155H300Z" fill="#ff826c"/>
+          <path d="M134 322h291l-54 48H190Z" fill="#173e55"/>
+          <path d="M178 330h195" stroke="#fff9e8" stroke-width="6"/>
+          <path d="M55 407q40-18 80 0m80 23q40-18 80 0m110-24q40-18 80 0" stroke="#e4ffff" stroke-width="5" fill="none" stroke-linecap="round"/>
+          <path d="M70 95q14-16 28 0q14-16 28 0M116 151q10-12 20 0q10-12 20 0" stroke="#173e55" stroke-width="4" fill="none"/>
+        </svg>
+        <span class="sail-sticker">☀ Na moři je nám dobře</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="plavby" class="sail-wrap sail-section">
+    <div class="sail-section-heading">
+      <div>
+        <p class="sail-eyebrow">NÁŠ CESTOVNÍ ARCHIV (2019–2026)</p>
+        <h2>Každá plavba má svůj příběh.</h2>
+      </div>
+      <p>Vyberte destinaci a otevřete její videozáznam, námořní mapu, lodní deník a podklady.</p>
+    </div>
+    <div class="sail-cards">
+      {VOYAGE_PAGES.map((trip) => (
+        <a class="sail-card" href={trip.path}>
+          <div class={`sail-card-art ${trip.cardTheme}`}>
+            <span class="sail-year">{trip.cardYear}</span>
+            <span aria-hidden="true" class="sail-island">⛵</span>
+            <span class="sail-card-tag">{trip.cardTag}</span>
+          </div>
+          <div class="sail-card-copy">
+            <h3>{trip.cardTitle}</h3>
+            <p>{trip.cardSummary}</p>
+            <span class="sail-card-link">Prozkoumat plavbu ↗</span>
+          </div>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <section class="sail-map-band">
+    <div class="sail-wrap sail-split">
+      <div>
+        <p class="sail-eyebrow">OSTROVY, ZÁTOKY A PŘÍSTAVY</p>
+        <h2>Kam nás vítr zavál?</h2>
+        <p>Mapy a trasy mají své vlastní místo. Otevřete přehled námořních map OpenSeaMap, záznam z lodního deníku Sophia i satelitní sledování Garmin.</p>
+        <a class="sail-button" href="/mapa/">Otevřít mapy →</a>
+      </div>
+      <div class="sail-compass" aria-hidden="true">N<br><span>✧</span><br>W &nbsp; ⛵ &nbsp; E<br>S</div>
+    </div>
+  </section>
+
+  <section class="sail-wrap sail-section">
+    <p class="sail-eyebrow">PRO NAŠI POSÁDKU</p>
+    <h2>Všechno potřebné před vyplutím.</h2>
+    <p>Termíny plaveb a společné kontakty najdete na jednom místě.</p>
+    <a class="sail-button" href="/kalendar-kontakty/">Kalendář a kontakty →</a>
+  </section>
+
+  <section id="z-paluby" class="sail-wrap sail-section">
+    <p class="sail-eyebrow">JEŠTĚ KOUSEK MOŘE</p>
+    <h2>Potkáme se i mimo palubu.</h2>
+    <div class="sail-social">
+      <a href="https://www.youtube.com/@Jachtyaplachty-b2r" class="sail-social-card">
+        <span aria-hidden="true">▶</span>
+        <h3>Videa z našich cest</h3>
+        <p>Otevřít kanál Jachty a plachty na YouTube ↗</p>
+      </a>
+      <a href="https://www.facebook.com/groups/jachtyaplachty" class="sail-social-card">
+        <span aria-hidden="true">⚓</span>
+        <h3>Naše jachtařská parta</h3>
+        <p>Otevřít skupinu Jachty a plachty na Facebooku ↗</p>
+      </a>
+    </div>
+  </section>
+</SailingLayout>

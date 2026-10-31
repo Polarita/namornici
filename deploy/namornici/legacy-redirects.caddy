@@ -1,0 +1,212 @@
+# REVIEW ONLY: explicit legacy path mapping, never applied by this task.
+# Import only into the old polarita.cz/www.polarita.cz site after owner approval.
+@sailing0 path /dovolena/
+handle @sailing0 {
+    route {
+        rewrite * /?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing1 path /dovolena
+handle @sailing1 {
+    route {
+        rewrite * /?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing2 path /mapa/
+handle @sailing2 {
+    route {
+        rewrite * /mapa/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing3 path /mapa
+handle @sailing3 {
+    route {
+        rewrite * /mapa/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing4 path /kalendar-kontakty/
+handle @sailing4 {
+    route {
+        rewrite * /kalendar-kontakty/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing5 path /kalendar-kontakty
+handle @sailing5 {
+    route {
+        rewrite * /kalendar-kontakty/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing6 path /recko-lefkada-2026/
+handle @sailing6 {
+    route {
+        rewrite * /recko-lefkada-2026/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing7 path /recko-lefkada-2026
+handle @sailing7 {
+    route {
+        rewrite * /recko-lefkada-2026/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing8 path /karibik-2025/
+handle @sailing8 {
+    route {
+        rewrite * /karibik-2025/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing9 path /karibik-2025
+handle @sailing9 {
+    route {
+        rewrite * /karibik-2025/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing10 path /recko-2024/
+handle @sailing10 {
+    route {
+        rewrite * /recko-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing11 path /recko-2024
+handle @sailing11 {
+    route {
+        rewrite * /recko-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing12 path /kanarske-ostrovy-2024/
+handle @sailing12 {
+    route {
+        rewrite * /kanarske-ostrovy-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing13 path /kanarske-ostrovy-2024
+handle @sailing13 {
+    route {
+        rewrite * /kanarske-ostrovy-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing14 path /kapverdy-2024/
+handle @sailing14 {
+    route {
+        rewrite * /kapverdy-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing15 path /kapverdy-2024
+handle @sailing15 {
+    route {
+        rewrite * /kapverdy-2024/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing16 path /thajsko-2023/
+handle @sailing16 {
+    route {
+        rewrite * /thajsko-2023/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing17 path /thajsko-2023
+handle @sailing17 {
+    route {
+        rewrite * /thajsko-2023/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing18 path /chorvatsko-2023/
+handle @sailing18 {
+    route {
+        rewrite * /chorvatsko-2023/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing19 path /chorvatsko-2023
+handle @sailing19 {
+    route {
+        rewrite * /chorvatsko-2023/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing20 path /karibik-2022/
+handle @sailing20 {
+    route {
+        rewrite * /karibik-2022/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing21 path /karibik-2022
+handle @sailing21 {
+    route {
+        rewrite * /karibik-2022/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing22 path /chorvatsko-2021/
+handle @sailing22 {
+    route {
+        rewrite * /chorvatsko-2021/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing23 path /chorvatsko-2021
+handle @sailing23 {
+    route {
+        rewrite * /chorvatsko-2021/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing24 path /italie-2021/
+handle @sailing24 {
+    route {
+        rewrite * /italie-2021/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing25 path /italie-2021
+handle @sailing25 {
+    route {
+        rewrite * /italie-2021/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing26 path /recko-2020/
+handle @sailing26 {
+    route {
+        rewrite * /recko-2020/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing27 path /recko-2020
+handle @sailing27 {
+    route {
+        rewrite * /recko-2020/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing28 path /holandsko-2019/
+handle @sailing28 {
+    route {
+        rewrite * /holandsko-2019/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}
+@sailing29 path /holandsko-2019
+handle @sailing29 {
+    route {
+        rewrite * /holandsko-2019/?{query}
+        redir https://namornici.online{uri} 301
+    }
+}

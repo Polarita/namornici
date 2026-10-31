@@ -1,9 +1,16 @@
 """Application configuration."""
 from pydantic_settings import BaseSettings
+from pydantic import model_validator
+from pathlib import Path
 from typing import List, Optional
 
 
 class Settings(BaseSettings):
+    REQUIRE_FILE_SECRETS: bool = False
+    SECRET_KEY_FILE: Optional[str] = None
+    GOOGLE_API_KEY_FILE: Optional[str] = None
+    ENABLE_SPARROW: bool = False
+    ENABLE_TELEGRAM: bool = False
     APP_NAME: str = "Logbook"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
@@ -32,6 +39,22 @@ class Settings(BaseSettings):
     WINDY_API_KEY: Optional[str] = None
     TELEGRAM_BOT_TOKEN: Optional[str] = None
     TELEGRAM_CHAT_ID: Optional[int] = None
+
+    @model_validator(mode="after")
+    def load_runtime_secrets(self):
+        for field in ("SECRET_KEY", "GOOGLE_API_KEY"):
+            path = getattr(self, field + "_FILE")
+            if path:
+                value = Path(path).read_text(encoding="utf-8").strip()
+                if not value:
+                    raise ValueError("Runtime secret file is empty")
+                setattr(self, field, value)
+        if self.REQUIRE_FILE_SECRETS:
+            if not self.SECRET_KEY_FILE or len(self.SECRET_KEY) < 32:
+                raise ValueError("A JWT secret file of at least 32 characters is required")
+            if self.GOOGLE_API_KEY and not self.GOOGLE_API_KEY_FILE:
+                raise ValueError("AI key must come from a runtime file")
+        return self
 
     class Config:
         env_file = ".env"

@@ -8,6 +8,8 @@ from app.database import get_db
 from app.models import Logbook, Vessel, WatchSchedule, GalleyDuty
 from app.schemas import LogbookCreate, LogbookResponse
 from app.api.v1.auth import get_current_user
+from app.access import require_logbook, require_vessel
+from app.models import CrewMember
 
 router = APIRouter()
 
@@ -19,12 +21,14 @@ async def list_logbooks(
     db: Session = Depends(get_db),
 ):
     user_vessel_ids = [v.id for v in db.query(Vessel).filter(Vessel.owner_id == str(current_user.id)).all()]
+    user_vessel_ids += [c.vessel_id for c in db.query(CrewMember).filter(CrewMember.user_id == str(current_user.id)).all()]
 
     if vessel_id:
+        require_vessel(db, vessel_id, current_user)
         query = select(Logbook).where(Logbook.vessel_id == str(vessel_id))
     else:
         query = select(Logbook).where(
-            (Logbook.vessel_id.in_(user_vessel_ids)) | (Logbook.vessel_id == None)
+            Logbook.vessel_id.in_(user_vessel_ids)
         )
     result = db.execute(query)
     return result.scalars().all()
@@ -42,7 +46,7 @@ async def create_logbook(
     if vessel_id:
         v_id_str = str(vessel_id)
         dump["vessel_id"] = v_id_str
-        vessel = db.query(Vessel).filter(Vessel.id == v_id_str).first()
+        vessel = require_vessel(db, v_id_str, current_user, owner_only=True)
         if vessel:
             dump["vessel_name"] = vessel.name
     else:
@@ -52,86 +56,13 @@ async def create_logbook(
             dump["vessel_id"] = first_vessel.id
             dump["vessel_name"] = first_vessel.name
         else:
-            dump["vessel_id"] = None
-            dump["vessel_name"] = "Archivní plavba"
+            raise HTTPException(400, "Create an owned vessel before creating a logbook")
 
     logbook = Logbook(**dump)
     db.add(logbook)
     db.commit()
     db.refresh(logbook)
     return logbook
-
-
-@router.get("/{logbook_id}", response_model=LogbookResponse)
-async def get_logbook(
-    logbook_id: UUID,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
-    logbook = result.scalar_one_or_none()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    return logbook
-
-
-@router.post("/{logbook_id}/close")
-async def close_logbook(
-    logbook_id: UUID,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    from datetime import datetime
-    from app.services.integrity_service import sign_logbook
-    
-    result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
-    logbook = result.scalar_one_or_none()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    
-    try:
-        signature = sign_logbook(str(logbook_id), db)
-        logbook.closed_at = datetime.utcnow()
-        return {"status": "closed", "signature": signature}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.get("/{logbook_id}/verify")
-async def verify_logbook(
-    logbook_id: UUID,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    from app.services.integrity_service import verify_logbook_integrity
-    
-    result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
-    logbook = result.scalar_one_or_none()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-        
-    verification = verify_logbook_integrity(str(logbook_id), db)
-    return verification
-
-
-@router.delete("/{logbook_id}")
-async def delete_logbook(
-    logbook_id: UUID,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
-    logbook = result.scalar_one_or_none()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    if logbook.vessel.owner_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to delete this logbook")
-
-    db.execute(delete(WatchSchedule).where(WatchSchedule.logbook_id == str(logbook_id)))
-    db.execute(delete(GalleyDuty).where(GalleyDuty.logbook_id == str(logbook_id)))
-    db.delete(logbook)
-    db.flush()
-    return {"status": "deleted"}
 
 
 @router.get("/public/list", response_model=list[dict])
@@ -181,3 +112,64 @@ async def get_public_logbook(logbook_id: UUID, db: Session = Depends(get_db)):
         "status": logbook.status,
         "is_public": logbook.is_public
     }
+
+
+@router.get("/{logbook_id}", response_model=LogbookResponse)
+async def get_logbook(
+    logbook_id: UUID,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    logbook = require_logbook(db, logbook_id, current_user)
+    return logbook
+
+
+@router.post("/{logbook_id}/close")
+async def close_logbook(
+    logbook_id: UUID,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from datetime import datetime
+    from app.services.integrity_service import sign_logbook
+    
+    logbook = require_logbook(db, logbook_id, current_user)
+    
+    require_logbook(db, logbook_id, current_user, owner_only=True)
+    try:
+        signature = sign_logbook(str(logbook_id), db)
+        logbook.closed_at = datetime.utcnow()
+        return {"status": "closed", "signature": signature}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{logbook_id}/verify")
+async def verify_logbook(
+    logbook_id: UUID,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.integrity_service import verify_logbook_integrity
+    
+    logbook = require_logbook(db, logbook_id, current_user)
+        
+    verification = verify_logbook_integrity(str(logbook_id), db)
+    return verification
+
+
+@router.delete("/{logbook_id}")
+async def delete_logbook(
+    logbook_id: UUID,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    logbook = require_logbook(db, logbook_id, current_user)
+    if logbook.vessel.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to delete this logbook")
+
+    db.execute(delete(WatchSchedule).where(WatchSchedule.logbook_id == str(logbook_id)))
+    db.execute(delete(GalleyDuty).where(GalleyDuty.logbook_id == str(logbook_id)))
+    db.delete(logbook)
+    db.flush()
+    return {"status": "deleted"}

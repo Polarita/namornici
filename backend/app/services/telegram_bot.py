@@ -21,7 +21,7 @@ async def run_telegram_bot():
         print("Telegram Bot: Configuration missing. Token or Chat ID not set.")
         return
 
-    print(f"Telegram Bot: Starting listener for bot token: {token[:10]}...")
+    print("Telegram Bot: Starting listener.")
     
     # Verify bot connectivity
     async with httpx.AsyncClient() as client:

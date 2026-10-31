@@ -1,4 +1,5 @@
 'use client';
+import { appPath, API_BASE } from '@/lib/paths';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -76,7 +77,7 @@ export default function SettingsPage() {
     localStorage.removeItem('token');
     localStorage.removeItem('selectedVesselId');
     localStorage.removeItem('selectedLogbookId');
-    window.location.href = '/';
+    window.location.href = appPath('/');
   };
 
   const handleDeleteAccount = async () => {
@@ -88,7 +89,7 @@ export default function SettingsPage() {
       localStorage.removeItem('token');
       localStorage.removeItem('selectedVesselId');
       localStorage.removeItem('selectedLogbookId');
-      window.location.href = '/';
+      window.location.href = appPath('/');
     } catch (err: any) {
       console.error('Failed to delete account:', err);
       alert(`Chyba: ${err.message || 'Neznámá chyba'}`);

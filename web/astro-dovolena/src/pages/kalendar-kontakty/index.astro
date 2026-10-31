@@ -1,0 +1,31 @@
+---
+export const prerender = true;
+import SailingLayout from '../../layouts/SailingLayout.astro';
+import { SAILING_PAGES, loadVoyageHtml } from '../../lib/sailing-data';
+
+const page = SAILING_PAGES.find((p) => p.id === 868)!;
+const htmlContent = loadVoyageHtml('kalendar-kontakty');
+---
+<SailingLayout page={page}>
+  <section class="sail-subhero">
+    <div class="sail-wrap">
+      <a href="/">← Všechny plavby</a>
+      <p class="sail-eyebrow">JACHTY A PLACHTY</p>
+      <h1>{page.heading}</h1>
+      <p>Termíny plaveb a spojení s naší posádkou.</p>
+    </div>
+  </section>
+  <div class="sail-wrap sail-reading">
+    <section class="sail-calendar-intro">
+      <h2>Domluvme další společnou cestu.</h2>
+      <p>Kontakty na naši partu a sdílený kalendář plaveb najdete níže. Termíny se zobrazují v časovém pásmu Praha.</p>
+      <a class="sail-secondary" href="https://calendar.google.com/calendar/u/0/r?cid=jch6b23ul3460tf4gtbolu8bec%40group.calendar.google.com">Otevřít kalendář Vodaci v Google Kalendáři ↗</a>
+    </section>
+    <div class="sail-original sail-calendar-content" set:html={htmlContent} />
+    <nav class="sail-subnav-bottom" aria-label="Rozcestník sekce Dovolená">
+      <a href="/#plavby">← Všechny plavby (2019–2026)</a>
+      <a href="/mapa/">Mapy našich cest</a>
+      <a href="/kalendar-kontakty/">Kalendář a kontakty</a>
+    </nav>
+  </div>
+</SailingLayout>

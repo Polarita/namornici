@@ -8,7 +8,7 @@ from app.config import settings
 from app.database import engine, Base, SessionLocal
 from app.services.seed_modules import seed_default_modules
 from app.services.audit_service import register_audit_listeners
-from app.api.v1 import auth, vessels, logbooks, entries, gps, ai, export, modules, dashboard, sparrow, crew, weather, watches, galley, ais, geofences, cashbox, anchoring, documents
+from app.api.v1 import auth, vessels, logbooks, entries, gps, ai, export, modules, dashboard, crew, weather, watches, galley, ais, geofences, cashbox, anchoring, documents
 
 # Register SQLAlchemy audit listeners
 register_audit_listeners()
@@ -55,7 +55,9 @@ app.include_router(ai.router, prefix=f"{api_prefix}/ai", tags=["ai"])
 app.include_router(export.router, prefix=f"{api_prefix}/export", tags=["export"])
 app.include_router(modules.router, prefix=f"{api_prefix}/modules", tags=["modules"])
 app.include_router(dashboard.router, prefix=f"{api_prefix}/dashboard", tags=["dashboard"])
-app.include_router(sparrow.router, prefix=f"{api_prefix}/sparrow", tags=["sparrow"])
+if settings.ENABLE_SPARROW:
+    from app.api.v1 import sparrow
+    app.include_router(sparrow.router, prefix=f"{api_prefix}/sparrow", tags=["sparrow"])
 app.include_router(crew.router, prefix=f"{api_prefix}/crew", tags=["crew"])
 app.include_router(weather.router, prefix=f"{api_prefix}/weather", tags=["weather"])
 app.include_router(watches.router, prefix=f"{api_prefix}/watches", tags=["watches"])
@@ -67,6 +69,7 @@ app.include_router(anchoring.router, prefix=f"{api_prefix}/anchoring", tags=["an
 app.include_router(documents.router, prefix=f"{api_prefix}/documents", tags=["documents"])
 
 
+@app.get("/healthz")
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "version": "1.0.0"}
@@ -77,4 +80,5 @@ from app.services.telegram_bot import run_telegram_bot
 
 @app.on_event("startup")
 async def startup_event():
-    asyncio.create_task(run_telegram_bot())
+    if settings.ENABLE_TELEGRAM:
+        asyncio.create_task(run_telegram_bot())

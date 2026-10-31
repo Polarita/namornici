@@ -1,0 +1,44 @@
+---
+export const prerender = true;
+import SailingLayout from '../../layouts/SailingLayout.astro';
+import { SAILING_PAGES } from '../../lib/sailing-data';
+
+const page = SAILING_PAGES.find((p) => p.id === 880)!;
+---
+<SailingLayout page={page}>
+  <section class="sail-subhero">
+    <div class="sail-wrap">
+      <a href="/">← Všechny plavby</a>
+      <p class="sail-eyebrow">JACHTY A PLACHTY</p>
+      <h1>{page.heading}</h1>
+      <p>Interaktivní lodní deník, námořní mapy OpenSeaMap a satelitní lokátor Garmin.</p>
+    </div>
+  </section>
+  <div class="sail-wrap sail-reading">
+    <h2>Mapy našich cest</h2>
+    <p>Prohlédněte si skutečné záznamy z lodního deníku, satelitní polohu ze zařízení Garmin InReach nebo námořní mapy OpenSeaMap pro jednotlivé oblasti našich plaveb.</p>
+    <div class="sail-actions">
+      <a class="sail-button" href="https://share.garmin.com/cesta">Otevřít mapu Garmin ↗</a>
+      <a class="sail-button" href="/recko-lefkada-2026/#sail-logbook-title">Lodní deník Sophia (2026) →</a>
+      <a class="sail-secondary" href="/#plavby">Vybrat plavbu →</a>
+    </div>
+    <p class="sail-note">Mapa Garmin se otevře jako externí služba. Zobrazený bod nemusí představovat aktuální polohu.</p>
+    <h3>Námořní mapy oblastí (OpenSeaMap)</h3>
+    <div class="sail-region-grid">
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=38.62&lon=20.65" target="_blank" rel="noopener noreferrer"><strong>Jónské moře · Lefkada</strong><span>Řecko 2026 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=8&lat=37.65&lon=23.70" target="_blank" rel="noopener noreferrer"><strong>Saronské a Egejské moře</strong><span>Řecko 2020 a 2024 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=43.55&lon=16.10" target="_blank" rel="noopener noreferrer"><strong>Střední Jadran · Dalmácie</strong><span>Chorvatsko 2021 a 2023 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=38.50&lon=14.85" target="_blank" rel="noopener noreferrer"><strong>Liparské ostrovy · Sicílie</strong><span>Itálie 2021 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=8&lat=13.55&lon=-61.10" target="_blank" rel="noopener noreferrer"><strong>Karibik · Návětrné ostrovy</strong><span>Karibik 2022 a 2025 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=8&lat=28.15&lon=-16.40" target="_blank" rel="noopener noreferrer"><strong>Kanárské ostrovy · Atlantik</strong><span>Kanárské ostrovy 2024 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=8&lat=16.60&lon=-24.30" target="_blank" rel="noopener noreferrer"><strong>Kapverdské ostrovy · Atlantik</strong><span>Kapverdy 2024 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=7.95&lon=98.60" target="_blank" rel="noopener noreferrer"><strong>Andamanské moře · Phuket a Krabi</strong><span>Thajsko 2023 · otevřít v OpenSeaMap ↗</span></a>
+      <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=52.85&lon=5.40" target="_blank" rel="noopener noreferrer"><strong>Frísko a IJsselmeer</strong><span>Holandsko 2019 · otevřít v OpenSeaMap ↗</span></a>
+    </div>
+    <nav class="sail-subnav-bottom" aria-label="Rozcestník sekce Dovolená">
+      <a href="/#plavby">← Všechny plavby (2019–2026)</a>
+      <a href="/mapa/">Mapy našich cest</a>
+      <a href="/kalendar-kontakty/">Kalendář a kontakty</a>
+    </nav>
+  </div>
+</SailingLayout>

@@ -1,0 +1,95 @@
+# Candidate only. All runtime paths and host ports must be selected by the operator.
+name: polarita-namornici
+x-hardening: &hardening
+  user: "1000:1000"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  restart: "on-failure:3"
+  pids_limit: 128
+  cpus: 1.0
+  mem_limit: 768m
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+services:
+  web:
+    <<: *hardening
+    container_name: polarita-dovolena-app
+    image: polarita/dovolena-app:${CANDIDATE_TAG:?fixed source SHA required}
+    platform: linux/arm64
+    build:
+      context: ../..
+      dockerfile: web/Dockerfile
+    environment:
+      PUBLIC_SITE_URL: https://namornici.online
+    ports: ["127.0.0.1:${WEB_LOOPBACK_PORT:?operator must select unused port}:3030"]
+    networks: [web]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3030/healthz/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  denik:
+    <<: *hardening
+    container_name: polarita-logbook-app
+    image: polarita/logbook-app:${CANDIDATE_TAG:?fixed source SHA required}
+    platform: linux/arm64
+    build:
+      context: ../..
+      dockerfile: deploy/namornici/Dockerfile.denik
+    ports: ["127.0.0.1:${DENIK_LOOPBACK_PORT:?operator must select unused port}:3031"]
+    networks: [web, data]
+    tmpfs: ["/app/.next/cache:uid=1000,gid=1000,mode=0700,size=64m"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3031/denik').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  api:
+    <<: *hardening
+    container_name: polarita-logbook-api
+    image: polarita/logbook-api:${CANDIDATE_TAG:?fixed source SHA required}
+    platform: linux/arm64
+    build:
+      context: ../..
+      dockerfile: deploy/namornici/Dockerfile.api
+    networks: [data]
+    environment:
+      DATABASE_URL: sqlite:////app/data/logbook.sqlite
+      DEBUG: "false"
+      AI_ENABLED: "false"
+      ENABLE_SPARROW: "false"
+      ENABLE_TELEGRAM: "false"
+      REQUIRE_FILE_SECRETS: "true"
+      SECRET_KEY_FILE: /run/secrets/jwt_secret
+      STORAGE_PATH: /app/storage
+      CORS_ORIGINS: '["https://namornici.online"]'
+    secrets: [jwt_secret]
+    volumes:
+      - type: bind
+        source: ${LOGBOOK_RUNTIME_ROOT:?dedicated synthetic runtime root}/data
+        target: /app/data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LOGBOOK_RUNTIME_ROOT:?}/uploads
+        target: /app/uploads
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${LOGBOOK_RUNTIME_ROOT:?}/storage
+        target: /app/storage
+        bind: {create_host_path: false}
+    tmpfs: ["/tmp:uid=1000,gid=1000,mode=0700,size=64m"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+secrets:
+  jwt_secret:
+    file: ${LOGBOOK_RUNTIME_ROOT:?}/secrets/jwt_secret
+networks:
+  web: {}
+  data: {internal: true}

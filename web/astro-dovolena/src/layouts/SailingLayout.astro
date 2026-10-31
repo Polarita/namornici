@@ -1,0 +1,99 @@
+---
+import type { SailingPageMeta } from '../lib/sailing-data';
+import '../styles/holiday.css';
+
+interface Props {
+  page: SailingPageMeta;
+}
+
+const { page } = Astro.props;
+const siteBase = (process.env.PUBLIC_SITE_URL || import.meta.env.PUBLIC_SITE_URL || 'https://namornici.online').replace(/\/$/, '');
+const home = `${siteBase}/`;
+const url = `${siteBase}${page.path}`;
+const logo = `${siteBase}/assets/polarita-logo.svg`;
+
+const crumbs: Array<Record<string, unknown>> = [
+  { '@type': 'ListItem', position: 1, name: 'Jachty a plachty', item: home },
+];
+if (page.id !== 126) {
+  crumbs.push({ '@type': 'ListItem', position: 2, name: page.breadcrumbName, item: url });
+}
+
+const graph = [
+  {
+    '@type': 'WebSite',
+    '@id': `${home}#website`,
+    url: home,
+    name: 'Jachty a plachty · Námořníci.online',
+    inLanguage: 'cs',
+  },
+  {
+    '@type': 'BreadcrumbList',
+    '@id': `${url}#breadcrumb`,
+    itemListElement: crumbs,
+  },
+  {
+    '@type': 'WebPage',
+    '@id': `${url}#webpage`,
+    url,
+    name: page.title,
+    description: page.description,
+    inLanguage: 'cs',
+    isPartOf: { '@id': `${home}#website` },
+    breadcrumb: { '@id': `${url}#breadcrumb` },
+    dateModified: '2026-10-28T18:00:00+00:00',
+  },
+];
+
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
+---
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{page.title}</title>
+  <meta name="description" content={page.description}>
+  <link rel="canonical" href={url}>
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="cs_CZ">
+  <meta property="og:site_name" content="Jachty a plachty · Námořníci.online">
+  <meta property="og:title" content={page.title}>
+  <meta property="og:description" content={page.description}>
+  <meta property="og:url" content={url}>
+  <meta property="og:image" content={logo}>
+  <meta property="og:image:alt" content="Jachty a plachty">
+  <meta name="twitter:card" content="summary">
+  <script type="application/ld+json" set:html={jsonLd} />
+</head>
+<body class="sail-page">
+  <a class="sail-skip" href="#sail-main">Přejít k obsahu</a>
+  <header class="sail-header">
+    <div class="sail-wrap sail-nav">
+      <a class="sail-brand" href="/">
+        <span aria-hidden="true">⚓</span>
+        <span>Jachty <em>a plachty</em><small>Naše společné cesty</small></span>
+      </a>
+      <nav aria-label="Navigace plaveb">
+        <a href="/#plavby">Plavby</a>
+        <a href="/mapa/">Mapa</a>
+        <a href="/denik/">Živý lodní deník</a>
+        <a href="/#z-paluby">Z paluby</a>
+        <a href="/kalendar-kontakty/">Kalendář a kontakty</a>
+        <a class="sail-home" href="https://www.polarita.cz/">Polarita ↗</a>
+      </nav>
+    </div>
+  </header>
+  <main id="sail-main">
+    <slot />
+  </main>
+  <footer class="sail-footer">
+    <div class="sail-wrap">
+      <strong>⚓ Jachty a plachty · namornici.online</strong>
+      <p>Moře nás spojuje. Příběhy zůstávají.</p>
+      <a href="/">Přehled plaveb</a> · <a href="/mapa/">Mapy cest</a> · <a href="/kalendar-kontakty/">Kalendář a kontakty</a> · <a href="https://www.polarita.cz/">Polarita.cz</a>
+    </div>
+  </footer>
+  {page.id === 1303 && <script src="/assets/holiday-map.js" is:inline defer />}
+</body>
+</html>

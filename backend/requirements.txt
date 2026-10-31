@@ -13,3 +13,5 @@ structlog==24.4.0
 geoalchemy2==0.20.0
 
 fpdf2==2.8.7
+
+email-validator==2.3.0

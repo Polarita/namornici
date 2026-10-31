@@ -1,4 +1,5 @@
 'use client';
+import { appPath, API_BASE } from '@/lib/paths';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -152,7 +153,7 @@ export default function CrewPage() {
           if (typeof window !== 'undefined') {
             localStorage.removeItem('token');
             localStorage.removeItem('refresh_token');
-            window.location.href = '/login';
+            window.location.href = appPath('/login');
           }
         } else {
           setError('Nepodařilo se načíst lodě.');
@@ -179,7 +180,7 @@ export default function CrewPage() {
           if (typeof window !== 'undefined') {
             localStorage.removeItem('token');
             localStorage.removeItem('refresh_token');
-            window.location.href = '/login';
+            window.location.href = appPath('/login');
             return;
           }
         }

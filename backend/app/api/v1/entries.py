@@ -8,6 +8,7 @@ from app.database import get_db
 from app.models import LogEntry
 from app.schemas import LogEntryCreate, LogEntryResponse
 from app.api.v1.auth import get_current_user
+from app.access import require_logbook
 
 router = APIRouter()
 
@@ -18,6 +19,7 @@ async def list_entries(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_logbook(db, logbook_id, current_user)
     result = db.execute(
         select(LogEntry)
         .where(LogEntry.logbook_id == str(logbook_id))
@@ -33,7 +35,8 @@ async def create_entry(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    entry = LogEntry(**data.model_dump(), logbook_id=logbook_id)
+    require_logbook(db, logbook_id, current_user)
+    entry = LogEntry(**data.model_dump(exclude={"logbook_id"}), logbook_id=str(logbook_id))
     db.add(entry)
     db.flush()
     return entry
@@ -50,10 +53,11 @@ async def update_entry(
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
+    require_logbook(db, entry.logbook_id, current_user)
     if entry.is_locked:
         raise HTTPException(status_code=400, detail="Entry is locked")
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    for key, value in data.model_dump(exclude_unset=True, exclude={"logbook_id"}).items():
         setattr(entry, key, value)
     entry.modified_by = current_user.id
     return entry
@@ -69,6 +73,7 @@ async def delete_entry(
     entry = result.scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Entry not found")
+    require_logbook(db, entry.logbook_id, current_user)
     if entry.is_locked:
         raise HTTPException(status_code=400, detail="Entry is locked")
     db.delete(entry)
@@ -80,7 +85,8 @@ async def list_public_entries(
     logbook_id: UUID,
     db: Session = Depends(get_db),
 ):
-    """List log entries for public viewing."""
+    """List entries only after checking this specific logbook is public."""
+    require_logbook(db, logbook_id, public=True)
     result = db.execute(
         select(LogEntry)
         .where(LogEntry.logbook_id == str(logbook_id))

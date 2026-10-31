@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { appPath } from '@/lib/paths';
 
 export const metadata: Metadata = {
   title: 'Logbook — Smart Maritime Logbook',
   description: 'AI-driven modular logbook for sailors and yachtsmen',
-  manifest: '/manifest.json',
+  manifest: appPath('/manifest.json'),
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',

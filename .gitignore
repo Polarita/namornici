@@ -3,7 +3,6 @@ node_modules/
 .next/
 out/
 build/
-package-lock.json
 next.log
 tsconfig.tsbuildinfo
 
@@ -30,3 +29,11 @@ backend/watchdog_state.json
 .DS_Store
 .vscode/
 .idea/
+
+# Candidate task build products
+web/astro-dovolena/dist/
+web/astro-dovolena/.astro/
+.task-results/
+
+.tooling/
+.venv312/
