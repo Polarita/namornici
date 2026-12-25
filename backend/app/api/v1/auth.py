@@ -133,6 +133,18 @@ async def get_current_user(
 
 @router.post("/register", response_model=UserResponse, status_code=201)
 def register(user_data: UserCreate, db: Session = Depends(get_db)):
+    has_users = db.query(User.id).first() is not None
+    invite_ok = bool(
+        settings.REGISTRATION_INVITE_CODE
+        and user_data.invite_code
+        and hmac.compare_digest(user_data.invite_code.strip(), settings.REGISTRATION_INVITE_CODE)
+    )
+    bootstrap_ok = bool(settings.ALLOW_FIRST_USER_BOOTSTRAP and not has_users)
+    if not (settings.ALLOW_PUBLIC_REGISTRATION or bootstrap_ok or invite_ok):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Veřejná registrace je vypnuta. Kontaktujte správce lodi.",
+        )
     if db.query(User).filter(User.username == user_data.username).first():
         raise HTTPException(status_code=400, detail="Username already registered")
     if db.query(User).filter(User.email == user_data.email).first():

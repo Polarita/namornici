@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.access import require_logbook, require_vessel, accessible_vessel_ids
 from app.config import settings
+from app.services.ai_rate_limit import check_ai_rate_limit
 from app.database import get_db
 from app.models import VoyageDocument, Logbook, Vessel
 from app.api.v1.auth import get_current_user
@@ -205,6 +206,7 @@ def analyze_local(db, doc, user):
     if path.is_dir():
         for child in path.rglob("*"):
             confined_path(root, child)
+    check_ai_rate_limit(str(user.id), bucket="general")
     return process_voyage_document_ai(db, doc.id)
 
 

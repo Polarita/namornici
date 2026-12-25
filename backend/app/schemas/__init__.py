@@ -16,6 +16,7 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=8)
     full_name: Optional[str] = None
     phone: Optional[str] = None
+    invite_code: Optional[str] = None
 
     @field_validator("email")
     @classmethod

@@ -20,10 +20,12 @@ from app.schemas import (
     VesselAutomationUpdate,
 )
 from app.api.v1.auth import get_current_user
+from app.services.ai_rate_limit import check_ai_rate_limit
 from app.services.ai_service import (
     generate_evening_chronicle,
     generate_morning_weather_briefing,
     generate_narrative_from_gps,
+    get_ai_status,
     infer_voice_category,
     is_voice_ai_configured,
     transcribe_voice_note,
@@ -48,6 +50,8 @@ async def generate_entry(
 
     if not settings.AI_ENABLED:
         raise HTTPException(503, "AI is disabled")
+
+    check_ai_rate_limit(str(current_user.id), bucket="general")
 
     query = select(GpsPoint).where(GpsPoint.vessel_id == logbook.vessel_id)
     if data.start_time:
@@ -94,6 +98,8 @@ async def voice_to_log(
         raise HTTPException(503, "AI is disabled")
     if not is_voice_ai_configured():
         raise HTTPException(503, "AI hlasový přepis není nakonfigurován")
+
+    check_ai_rate_limit(str(current_user.id), bucket="voice")
 
     mime_type = file.content_type
     if not mime_type or not mime_type.startswith("audio/"):
@@ -173,6 +179,7 @@ async def generate_vessel_briefing(
     db: Session = Depends(get_db),
 ):
     vessel = require_vessel(db, vessel_id, current_user)
+    check_ai_rate_limit(str(current_user.id), bucket="general")
     row = get_or_create_automation_state(db, str(vessel_id))
 
     latest_point = db.execute(
@@ -222,6 +229,7 @@ async def generate_logbook_chronicle(
     db: Session = Depends(get_db),
 ):
     logbook = require_logbook(db, logbook_id, current_user)
+    check_ai_rate_limit(str(current_user.id), bucket="general")
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     now_prague = now_utc.replace(tzinfo=timezone.utc).astimezone(PRAGUE_TZ)
 
@@ -277,3 +285,12 @@ async def generate_logbook_chronicle(
         "entry_id": saved_entry_id,
         "ai_powered": ai_powered,
     }
+
+
+@router.get("/status")
+async def ai_status(
+    refresh: bool = False,
+    current_user=Depends(get_current_user),
+):
+    """Return AI provider and agy bridge health status."""
+    return await get_ai_status(refresh=refresh)

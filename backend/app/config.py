@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     AGY_MODEL_DEFAULT: str = "gemini-helium-high"
     AGY_MODEL_COMPLEX: str = "gemini-4-neon-high"
     AGY_TIMEOUT_SECONDS: float = 90.0
+    ALLOW_PUBLIC_REGISTRATION: bool = True
+    ALLOW_FIRST_USER_BOOTSTRAP: bool = True
+    REGISTRATION_INVITE_CODE_FILE: Optional[str] = None
+    REGISTRATION_INVITE_CODE: Optional[str] = None
+    AI_RATE_LIMIT_PER_HOUR: int = 30
+    AI_VOICE_RATE_LIMIT_PER_HOUR: int = 20
     ENABLE_SPARROW: bool = False
     ENABLE_TELEGRAM: bool = False
     ENABLE_GARMIN_POLLER: bool = True
@@ -47,7 +53,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def load_runtime_secrets(self):
-        for field in ("SECRET_KEY", "GOOGLE_API_KEY"):
+        for field in ("SECRET_KEY", "GOOGLE_API_KEY", "REGISTRATION_INVITE_CODE"):
             path = getattr(self, field + "_FILE")
             if path:
                 value = Path(path).read_text(encoding="utf-8").strip()

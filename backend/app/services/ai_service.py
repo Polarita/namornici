@@ -526,3 +526,63 @@ async def generate_morning_weather_briefing(
         f"Comfort Index: {ci.get('score', '—')}/100 — {ci.get('label', '')}. {advice}{warn}"
     ).strip()
     return text, False
+
+
+async def get_ai_status(*, refresh: bool = False) -> dict:
+    """Return runtime status of AI provider, agy bridge health, models, and guardrails."""
+    bridge_configured = is_agy_configured()
+    if not settings.AI_ENABLED:
+        provider = "none"
+    elif bridge_configured:
+        provider = "agy_bridge"
+    elif settings.GOOGLE_API_KEY:
+        provider = "gemini"
+    elif settings.OPENROUTER_API_KEY:
+        provider = "openrouter"
+    else:
+        provider = "none"
+
+    bridge_ok: Optional[bool] = None
+    logged_in: Optional[bool] = None
+    ffmpeg: Optional[bool] = None
+    bridge_error: Optional[str] = None
+
+    if bridge_configured:
+        path = "/health?refresh=1" if refresh else "/health"
+        try:
+            async with _agy_async_client(timeout=10.0) as client:
+                res = await client.get(path)
+            if res.status_code in (200, 503):
+                data = res.json() if res.headers.get("content-type", "").startswith("application/json") else {}
+                logged_in = bool(data.get("logged_in"))
+                ffmpeg = bool(data.get("ffmpeg"))
+                bridge_ok = bool(res.status_code == 200 and data.get("ok"))
+                if not bridge_ok:
+                    bridge_error = "not_logged_in" if not logged_in else f"http_{res.status_code}"
+            else:
+                bridge_ok = False
+                bridge_error = f"http_{res.status_code}"
+        except Exception as exc:
+            bridge_ok = False
+            bridge_error = type(exc).__name__
+
+    return {
+        "ai_enabled": bool(settings.AI_ENABLED),
+        "provider": provider,
+        "configured": is_ai_configured(),
+        "voice_configured": is_voice_ai_configured(),
+        "bridge_configured": bridge_configured,
+        "bridge_ok": bridge_ok,
+        "logged_in": logged_in,
+        "ffmpeg": ffmpeg,
+        "bridge_error": bridge_error,
+        "models": {
+            "default": settings.AGY_MODEL_DEFAULT,
+            "complex": settings.AGY_MODEL_COMPLEX,
+        },
+        "rate_limits": {
+            "general_per_hour": settings.AI_RATE_LIMIT_PER_HOUR,
+            "voice_per_hour": settings.AI_VOICE_RATE_LIMIT_PER_HOUR,
+        },
+        "public_registration_enabled": bool(settings.ALLOW_PUBLIC_REGISTRATION),
+    }
