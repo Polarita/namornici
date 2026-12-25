@@ -25,6 +25,7 @@ from app.services.ai_service import (
     generate_morning_weather_briefing,
     generate_narrative_from_gps,
     infer_voice_category,
+    is_voice_ai_configured,
     transcribe_voice_note,
 )
 from app.services.marine_weather_service import fetch_marine_and_weather
@@ -91,8 +92,8 @@ async def voice_to_log(
     """Transcribe and format voice note into structured text using Gemini Audio API."""
     if not settings.AI_ENABLED:
         raise HTTPException(503, "AI is disabled")
-    if not settings.GOOGLE_API_KEY:
-        raise HTTPException(503, "AI hlasový přepis vyžaduje GOOGLE_API_KEY")
+    if not is_voice_ai_configured():
+        raise HTTPException(503, "AI hlasový přepis není nakonfigurován")
 
     mime_type = file.content_type
     if not mime_type or not mime_type.startswith("audio/"):

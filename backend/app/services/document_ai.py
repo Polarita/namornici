@@ -21,7 +21,39 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import VoyageDocument, Logbook, Vessel, CrewMember, LogEntry, CashboxExpense
+from app.services.ai_service import call_agy_generate_sync, is_agy_configured
 from app.services.schedule_generator import auto_generate_schedules
+
+DOCUMENT_EXTRACTION_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "vessel_name": {"type": ["string", "null"]},
+        "vessel_type": {"type": ["string", "null"]},
+        "length": {"type": ["number", "string", "null"]},
+        "beam": {"type": ["number", "string", "null"]},
+        "draft": {"type": ["number", "string", "null"]},
+        "year_built": {"type": ["integer", "string", "null"]},
+        "port": {"type": ["string", "null"]},
+        "flag_state": {"type": ["string", "null"]},
+        "mmsi": {"type": ["string", "null"]},
+        "call_sign": {"type": ["string", "null"]},
+        "deposit": {"type": ["number", "string", "null"]},
+        "service_fee": {"type": ["number", "string", "null"]},
+        "voyage_from": {"type": ["string", "null"]},
+        "voyage_to": {"type": ["string", "null"]},
+        "voyage_start_date": {"type": ["string", "null"]},
+        "voyage_end_date": {"type": ["string", "null"]},
+        "skipper_name": {"type": ["string", "null"]},
+        "crew_members": {"type": "array", "items": {"type": "object"}},
+        "log_entry_notes": {"type": ["string", "null"]},
+    },
+    "required": [
+        "vessel_name", "vessel_type", "length", "beam", "draft", "year_built",
+        "port", "flag_state", "mmsi", "call_sign", "deposit", "service_fee",
+        "voyage_from", "voyage_to", "voyage_start_date", "voyage_end_date",
+        "skipper_name", "crew_members", "log_entry_notes",
+    ],
+}
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +359,9 @@ def read_all_files_recursively(folder_path: str):
 
 
 def analyze_document_with_gemini(combined_text: str) -> Dict[str, Any]:
-    if not settings.AI_ENABLED or not settings.GOOGLE_API_KEY or not combined_text:
+    if not settings.AI_ENABLED or not combined_text:
+        return {}
+    if not is_agy_configured() and not settings.GOOGLE_API_KEY:
         return {}
 
     prompt = f"""
@@ -358,6 +392,29 @@ Odpověz POUZE platným JSON objektem bez markdown značek:
 PODKLADY:
 {combined_text[:32000]}
 """
+    if is_agy_configured():
+        try:
+            agy_res = call_agy_generate_sync(
+                prompt,
+                tier="complex",
+                json_schema=DOCUMENT_EXTRACTION_SCHEMA,
+            )
+            structured = agy_res.get("structured_output")
+            if isinstance(structured, dict):
+                return structured
+            resp_text = str(agy_res.get("text") or "").strip()
+            resp_text = re.sub(r"^```(?:json)?\s*", "", resp_text, flags=re.MULTILINE)
+            resp_text = re.sub(r"\s*```$", "", resp_text, flags=re.MULTILINE)
+            if resp_text:
+                parsed = json.loads(resp_text)
+                if isinstance(parsed, dict):
+                    return parsed
+        except Exception as e:
+            logger.warning("agy bridge document analysis failed: %s", e)
+
+    if not settings.GOOGLE_API_KEY:
+        return {}
+
     models_to_try = [settings.GEMINI_MODEL]
     for fallback in ("gemini-2.5-flash", "gemini-2.0-flash"):
         if fallback not in models_to_try:

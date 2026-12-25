@@ -1,6 +1,7 @@
 """Centralized LLM & Gemini Audio service for Logbook."""
 import base64
 import logging
+from typing import Optional
 import httpx
 from app.config import settings
 from app.services.units import (
@@ -27,10 +28,100 @@ def _extract_gemini_text(data: dict) -> str:
     raise RuntimeError("Gemini response contained no text content")
 
 
-async def call_llm(prompt: str) -> str:
-    """Call Google Gemini API directly (header auth), falling back to OpenRouter API."""
+def is_agy_configured() -> bool:
+    return bool(settings.AI_ENABLED and (settings.AGY_BRIDGE_SOCKET or settings.AGY_BRIDGE_URL))
+
+
+def is_voice_ai_configured() -> bool:
+    return bool(settings.AI_ENABLED and (is_agy_configured() or settings.GOOGLE_API_KEY))
+
+
+def _agy_model_for_tier(tier: str) -> str:
+    return settings.AGY_MODEL_COMPLEX if tier == "complex" else settings.AGY_MODEL_DEFAULT
+
+
+def _agy_async_client(timeout: float) -> httpx.AsyncClient:
+    if settings.AGY_BRIDGE_SOCKET:
+        transport = httpx.AsyncHTTPTransport(uds=settings.AGY_BRIDGE_SOCKET)
+        return httpx.AsyncClient(transport=transport, base_url="http://agy-bridge", timeout=timeout)
+    return httpx.AsyncClient(base_url=(settings.AGY_BRIDGE_URL or "").rstrip("/"), timeout=timeout)
+
+
+def _agy_sync_client(timeout: float) -> httpx.Client:
+    if settings.AGY_BRIDGE_SOCKET:
+        transport = httpx.HTTPTransport(uds=settings.AGY_BRIDGE_SOCKET)
+        return httpx.Client(transport=transport, base_url="http://agy-bridge", timeout=timeout)
+    return httpx.Client(base_url=(settings.AGY_BRIDGE_URL or "").rstrip("/"), timeout=timeout)
+
+
+async def call_agy_generate(
+    prompt: str,
+    *,
+    tier: str = "default",
+    json_schema: Optional[dict] = None,
+) -> dict:
+    if not is_agy_configured():
+        raise RuntimeError("agy bridge is not configured")
+    model = _agy_model_for_tier(tier)
+    timeout_s = int(min(max(settings.AGY_TIMEOUT_SECONDS, 15.0), 120.0))
+    payload = {
+        "prompt": prompt,
+        "tier": tier,
+        "model": model,
+        "json_schema": json_schema,
+        "timeout_s": timeout_s,
+    }
+    async with _agy_async_client(timeout=timeout_s + 20.0) as client:
+        res = await client.post("/v1/generate", json=payload)
+        if res.status_code != 200:
+            raise RuntimeError(f"agy bridge returned HTTP {res.status_code}")
+        data = res.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("agy bridge returned invalid payload")
+        return data
+
+
+def call_agy_generate_sync(
+    prompt: str,
+    *,
+    tier: str = "default",
+    json_schema: Optional[dict] = None,
+) -> dict:
+    if not is_agy_configured():
+        raise RuntimeError("agy bridge is not configured")
+    model = _agy_model_for_tier(tier)
+    timeout_s = int(min(max(settings.AGY_TIMEOUT_SECONDS, 15.0), 120.0))
+    payload = {
+        "prompt": prompt,
+        "tier": tier,
+        "model": model,
+        "json_schema": json_schema,
+        "timeout_s": timeout_s,
+    }
+    with _agy_sync_client(timeout=timeout_s + 20.0) as client:
+        res = client.post("/v1/generate", json=payload)
+        if res.status_code != 200:
+            raise RuntimeError(f"agy bridge returned HTTP {res.status_code}")
+        data = res.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("agy bridge returned invalid payload")
+        return data
+
+
+async def call_llm(prompt: str, *, tier: str = "default") -> str:
+    """Call agy bridge first, falling back to Google Gemini API and OpenRouter API."""
     if not settings.AI_ENABLED:
         raise RuntimeError("AI is disabled")
+
+    if is_agy_configured():
+        try:
+            data = await call_agy_generate(prompt, tier=tier)
+            text = str(data.get("text") or "").strip()
+            if text:
+                return text
+            logger.warning("agy bridge returned empty text (tier=%s)", tier)
+        except Exception as e:
+            logger.warning("agy bridge call failed (tier=%s): %s", tier, e)
 
     if settings.GOOGLE_API_KEY:
         try:
@@ -137,7 +228,7 @@ Pokyny pro styl a kontinuitu:
 - Nepoužívej žádný úvodní ani závěrečný doprovodný text. Začni ihned textem zápisu (2 až 4 věty).
 """
     try:
-        return await call_llm(prompt)
+        return await call_llm(prompt, tier="default")
     except Exception as e:
         logger.warning("Hourly LLM generation failed, using deterministic fallback: %s", e)
         parts = [f"Automatický zápis: Pozice {coords_fmt}.", f"Rychlost {speed_fmt}."]
@@ -180,7 +271,7 @@ Piš přímo výsledek bez úvodu.
 Odpovídej v jazyce: {language}
 """
     try:
-        return await call_llm(prompt)
+        return await call_llm(prompt, tier="default")
     except Exception as e:
         logger.warning("Narrative LLM generation failed, using deterministic fallback: %s", e)
         if language == "cs":
@@ -203,12 +294,9 @@ Odpovídej v jazyce: {language}
 
 
 async def transcribe_voice_note(audio_bytes: bytes, mime_type: str) -> str:
-    """Transcribe and format an audio recording using Google Gemini API."""
+    """Transcribe and format an audio recording using agy bridge or Google Gemini API."""
     if not settings.AI_ENABLED:
         raise RuntimeError("AI is disabled")
-    google_key = settings.GOOGLE_API_KEY
-    if not google_key:
-        raise ValueError("GOOGLE_API_KEY is not configured.")
 
     base64_audio = base64.b64encode(audio_bytes).decode("utf-8")
     prompt = (
@@ -217,6 +305,39 @@ async def transcribe_voice_note(audio_bytes: bytes, mime_type: str) -> str:
         "Přepiš ji do spisovné češtiny a zformuj stručný, věcný zápis (1 až 3 věty).\n"
         "Odpověz přímo textem zápisu bez úvodu a uvozovek."
     )
+
+    if is_agy_configured():
+        timeout_s = int(min(max(settings.AGY_TIMEOUT_SECONDS, 15.0), 120.0))
+        payload = {
+            "audio_base64": base64_audio,
+            "mime_type": mime_type,
+            "prompt": prompt,
+            "model": settings.AGY_MODEL_DEFAULT,
+            "timeout_s": timeout_s,
+        }
+        try:
+            async with _agy_async_client(timeout=timeout_s + 30.0) as client:
+                res = await client.post("/v1/transcribe", json=payload)
+            if res.status_code == 200:
+                text = str((res.json() or {}).get("text") or "").strip()
+                if text:
+                    return text
+                logger.warning("agy bridge returned empty transcription")
+            elif res.status_code == 400:
+                detail = (res.json() or {}).get("error") if res.headers.get("content-type", "").startswith("application/json") else "Invalid audio file"
+                raise ValueError(detail or "Invalid audio file")
+            else:
+                logger.warning("agy bridge transcription returned HTTP %s", res.status_code)
+        except ValueError:
+            raise
+        except Exception as exc:
+            logger.warning("agy bridge transcription failed: %s", exc)
+        if not settings.GOOGLE_API_KEY:
+            raise RuntimeError("agy bridge transcription failed")
+
+    google_key = settings.GOOGLE_API_KEY
+    if not google_key:
+        raise ValueError("AI voice provider is not configured.")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent"
     headers = {"x-goog-api-key": google_key}
@@ -245,7 +366,7 @@ STATE_LABELS_CS = {
 
 
 def is_ai_configured() -> bool:
-    return bool(settings.AI_ENABLED and (settings.GOOGLE_API_KEY or settings.OPENROUTER_API_KEY))
+    return bool(settings.AI_ENABLED and (is_agy_configured() or settings.GOOGLE_API_KEY or settings.OPENROUTER_API_KEY))
 
 
 def infer_voice_category(text: str) -> str:
@@ -311,7 +432,7 @@ async def generate_state_transition_entry(
     )
     if is_ai_configured():
         try:
-            return await call_llm(prompt), True
+            return await call_llm(prompt, tier="default"), True
         except Exception as exc:
             logger.warning("State transition LLM failed: %s", exc)
 
@@ -349,7 +470,7 @@ async def generate_evening_chronicle(
     )
     if is_ai_configured():
         try:
-            return await call_llm(prompt), True
+            return await call_llm(prompt, tier="complex"), True
         except Exception as exc:
             logger.warning("Evening chronicle LLM failed: %s", exc)
 
@@ -391,7 +512,7 @@ async def generate_morning_weather_briefing(
     )
     if is_ai_configured():
         try:
-            return await call_llm(prompt), True
+            return await call_llm(prompt, tier="complex"), True
         except Exception as exc:
             logger.warning("Morning briefing LLM failed: %s", exc)
 

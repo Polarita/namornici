@@ -52,6 +52,8 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "ENABLE_GARMIN_POLLER", False)
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", None)
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", None)
+    monkeypatch.setattr(settings, "AGY_BRIDGE_SOCKET", None)
+    monkeypatch.setattr(settings, "AGY_BRIDGE_URL", None)
     monkeypatch.setattr(media_router, "MEDIA_DIR", tmp_path / "media")
 
     with TestClient(app) as client:

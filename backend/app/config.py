@@ -9,6 +9,11 @@ class Settings(BaseSettings):
     REQUIRE_FILE_SECRETS: bool = False
     SECRET_KEY_FILE: Optional[str] = None
     GOOGLE_API_KEY_FILE: Optional[str] = None
+    AGY_BRIDGE_SOCKET: Optional[str] = None
+    AGY_BRIDGE_URL: Optional[str] = None
+    AGY_MODEL_DEFAULT: str = "gemini-helium-high"
+    AGY_MODEL_COMPLEX: str = "gemini-4-neon-high"
+    AGY_TIMEOUT_SECONDS: float = 90.0
     ENABLE_SPARROW: bool = False
     ENABLE_TELEGRAM: bool = False
     ENABLE_GARMIN_POLLER: bool = True
