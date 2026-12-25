@@ -57,7 +57,6 @@ interface GalleyDuty {
   created_at: string;
 }
 
-import VoyageDocumentSection from '@/components/VoyageDocumentSection';
 
 export default function CrewPage() {
   const [vessels, setVessels] = useState<Vessel[]>([]);
@@ -267,43 +266,6 @@ export default function CrewPage() {
     setIncludeInGalley(isCrewRole);
   };
 
-  const autoRecalculateSchedulesIfActive = async (activeToken: string) => {
-    if (!activeLogbookId) return;
-    try {
-      const now = new Date();
-      let startIso = now.toISOString();
-      let endIso = new Date(now.getTime() + 7 * 86400000).toISOString();
-
-      if (autoStart && !isNaN(new Date(autoStart).getTime())) {
-        startIso = new Date(autoStart).toISOString();
-      } else if (activeLogbook?.started_at && !isNaN(new Date(activeLogbook.started_at).getTime())) {
-        startIso = new Date(activeLogbook.started_at).toISOString();
-      }
-
-      if (autoEnd && !isNaN(new Date(autoEnd).getTime())) {
-        endIso = new Date(autoEnd).toISOString();
-      } else if (activeLogbook?.ended_at && !isNaN(new Date(activeLogbook.ended_at).getTime())) {
-        endIso = new Date(activeLogbook.ended_at).toISOString();
-      }
-
-      await watchesApi.autoGenerate(
-        {
-          logbook_id: activeLogbookId,
-          started_at: startIso,
-          ended_at: endIso,
-          watch_duration_hours: parseFloat(autoWatchDuration) || 2.0,
-          persons_per_watch: parseInt(autoPersonsPerWatch, 10) || 2,
-          watch_start_hour: 20,
-          watch_start_minute: 0,
-          clear_existing: true,
-        },
-        activeToken
-      );
-    } catch (err) {
-      console.warn('Auto recalculate error:', err);
-    }
-  };
-
   const handleSaveCrew = async (e: React.FormEvent) => {
     e.preventDefault();
     const activeToken = token || localStorage.getItem('token');
@@ -332,10 +294,6 @@ export default function CrewPage() {
         await crewApi.create(payload, activeToken);
       }
 
-      if (activeLogbookId) {
-        await autoRecalculateSchedulesIfActive(activeToken);
-      }
-
       setIsCrewModalOpen(false);
       setEditingMember(null);
       await fetchData(selectedVesselId);
@@ -353,10 +311,6 @@ export default function CrewPage() {
         : { include_in_galley: !currentVal };
       await crewApi.update(member.id, updateData, activeToken);
 
-      if (activeLogbookId) {
-        await autoRecalculateSchedulesIfActive(activeToken);
-      }
-
       await fetchData(selectedVesselId);
     } catch (err) {
       alert('Chyba při aktualizaci zařazení do služeb.');
@@ -368,10 +322,6 @@ export default function CrewPage() {
     if (!activeToken || !confirm('Opravdu odebrat člena posádky?')) return;
     try {
       await crewApi.delete(id, activeToken);
-
-      if (activeLogbookId) {
-        await autoRecalculateSchedulesIfActive(activeToken);
-      }
 
       await fetchData(selectedVesselId);
     } catch (err) {
@@ -729,45 +679,12 @@ export default function CrewPage() {
 
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  const handleGeneratePDF = async () => {
-    const element = document.getElementById('printable-schedule-area');
-    if (!element) return;
-
+  const handleGeneratePDF = () => {
+    setExportingPdf(true);
     try {
-      setExportingPdf(true);
-      if (!(window as any).html2pdf) {
-        await new Promise<void>((resolve, reject) => {
-          const script = document.createElement('script');
-          script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
-          script.onload = () => resolve();
-          script.onerror = () => reject(new Error('Failed to load html2pdf script'));
-          document.body.appendChild(script);
-        });
-      }
-
-      element.classList.remove('hidden');
-      element.style.display = 'block';
-
-      const vesselName = vessels.find((v) => v.id === selectedVesselId)?.name || 'Jachta';
-      const fileName = `Rozpis_sluzeb_${vesselName.replace(/\s+/g, '_')}.pdf`;
-
-      const opt = {
-        margin: [10, 10, 10, 10],
-        filename: fileName,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['css', 'legacy'] },
-      };
-
-      await (window as any).html2pdf().set(opt).from(element).save();
-    } catch (err) {
-      console.error('PDF export error:', err);
-      alert('Chyba při generování PDF souboru.');
+      window.print();
     } finally {
-      element.classList.add('hidden');
-      element.style.display = '';
-      setExportingPdf(false);
+      setTimeout(() => setExportingPdf(false), 300);
     }
   };
 
@@ -817,7 +734,7 @@ export default function CrewPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 onClick={() => window.print()}
-                className="px-3.5 py-2 bg-slate-700 hover:bg-slate-650 text-slate-100 font-semibold rounded-lg text-sm transition shadow flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold rounded-lg text-sm transition shadow flex items-center gap-1.5"
                 title="Vytisknout denní rozpis služeb a hlídek"
               >
                 <span>🖨️</span>
@@ -855,7 +772,7 @@ export default function CrewPage() {
             <div className="flex gap-2">
               <button
                 onClick={handleOpenAddGroupModal}
-                className="px-3 py-2 bg-slate-700 hover:bg-slate-650 text-white rounded-lg font-medium text-sm transition"
+                className="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-medium text-sm transition"
               >
                 + Vytvořit hlídku
               </button>
@@ -928,7 +845,7 @@ export default function CrewPage() {
                   <p className="text-slate-400 text-lg mt-4">Žádná posádka</p>
                   <p className="text-slate-500 text-sm mt-1 mb-6">Přidejte prvního člena posádky.</p>
                   <button
-                    onClick={() => setIsCrewModalOpen(true)}
+                    onClick={handleOpenAddCrewModal}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium text-sm transition"
                   >
                     Přidat člena
@@ -1071,7 +988,7 @@ export default function CrewPage() {
                   <h2 className="text-lg font-bold text-slate-100 mb-4 flex items-center gap-2">📅 Časový rozvrh střídání</h2>
                   {!activeLogbookId ? (
                     <div className="bg-yellow-950/20 border border-yellow-800/40 rounded-xl p-4 text-yellow-400 text-sm">
-                      ⚠️ Pro plánování střídání hlídek musíte mít spuštěnou **aktivní plavbu** v lodním deníku.
+                      ⚠️ Pro plánování střídání hlídek musíte mít spuštěnou aktivní plavbu v lodním deníku.
                     </div>
                   ) : watchSchedules.length === 0 ? (
                     <p className="text-slate-500 text-sm italic">Zatím nebyly naplánovány žádné hlídky.</p>
@@ -1079,11 +996,11 @@ export default function CrewPage() {
                     <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
                       <div className="divide-y divide-slate-700/60">
                         {watchSchedules.map((sched) => (
-                          <div key={sched.id} className="p-4 flex items-center justify-between hover:bg-slate-750 transition">
+                          <div key={sched.id} className="p-4 flex items-center justify-between hover:bg-slate-700 transition">
                             <div className="space-y-1">
                               <div className="flex items-center gap-3">
                                 <span className="px-2 py-0.5 bg-blue-900/40 text-blue-300 text-xs font-bold rounded">
-                                  {sched.watch_group.name}
+                                  {sched.watch_group?.name || 'Neznámá hlídka'}
                                 </span>
                                 <span className="text-slate-400 text-xs">
                                   {formatDateTimeDisplay(sched.start_time)}
@@ -1125,7 +1042,7 @@ export default function CrewPage() {
                   <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">🍳 Rozpis služeb v kuchyni</h2>
                   {activeLogbookId && (
                     <button
-                      onClick={() => setIsGalleyModalOpen(true)}
+                      onClick={handleOpenAddGalleyModal}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium text-sm transition shadow flex items-center gap-2"
                     >
                       <span>+</span> Naplánovat službu v kuchyni
@@ -1135,7 +1052,7 @@ export default function CrewPage() {
 
                 {!activeLogbookId ? (
                   <div className="bg-yellow-950/20 border border-yellow-800/40 rounded-xl p-4 text-yellow-400 text-sm">
-                    ⚠️ Pro plánování kuchyňských služeb musíte mít spuštěnou **aktivní plavbu** v lodním deníku.
+                    ⚠️ Pro plánování kuchyňských služeb musíte mít spuštěnou aktivní plavbu v lodním deníku.
                   </div>
                 ) : galleyDuties.length === 0 ? (
                   <div className="text-center py-12 bg-slate-800/60 rounded-xl border border-slate-700/60 max-w-lg mx-auto">
@@ -1143,7 +1060,7 @@ export default function CrewPage() {
                     <p className="text-slate-300 font-medium text-base mb-1">Žádné kuchyňské služby</p>
                     <p className="text-slate-400 text-xs mb-6">Naplánujte služby kuchaře a pomocníka pro aktivní plavbu.</p>
                     <button
-                      onClick={() => setIsGalleyModalOpen(true)}
+                      onClick={handleOpenAddGalleyModal}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium text-sm transition"
                     >
                       + Naplánovat službu v kuchyni
@@ -1178,11 +1095,11 @@ export default function CrewPage() {
                           <div className="space-y-2">
                             <div className="flex items-center gap-2 text-xs">
                               <span className="w-16 text-slate-400 uppercase tracking-wide font-bold">Kuchař:</span>
-                              <span className="text-slate-200 font-semibold">{duty.cook.name}</span>
+                              <span className="text-slate-200 font-semibold">{duty.cook?.name || '—'}</span>
                             </div>
                             <div className="flex items-center gap-2 text-xs">
                               <span className="w-16 text-slate-400 uppercase tracking-wide font-bold">Pomocník:</span>
-                              <span className="text-slate-200 font-semibold">{duty.cleaner.name}</span>
+                              <span className="text-slate-200 font-semibold">{duty.cleaner?.name || '—'}</span>
                             </div>
                           </div>
                           {duty.notes && (
@@ -1314,7 +1231,7 @@ export default function CrewPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Přiřadit členy posádky zařazené do hlídek</label>
-                <div className="space-y-2 max-h-48 overflow-y-auto bg-slate-750 p-3 rounded-lg border border-slate-700">
+                <div className="space-y-2 max-h-48 overflow-y-auto bg-slate-900 p-3 rounded-lg border border-slate-700">
                   {crew.filter(m => m.include_in_watches !== false).length === 0 ? (
                     <p className="text-xs text-slate-400 italic">Žádní členové posádky nejsou zařazeni do hlídek za kormidlem.</p>
                   ) : (
@@ -1324,7 +1241,7 @@ export default function CrewPage() {
                           type="checkbox"
                           checked={selectedCrewIds.includes(member.id)}
                           onChange={() => toggleCrewSelection(member.id)}
-                          className="w-4 h-4 text-blue-650 bg-slate-700 border-slate-600 rounded focus:ring-blue-500"
+                          className="w-4 h-4 text-blue-600 bg-slate-700 border-slate-600 rounded focus:ring-blue-500"
                         />
                         <span>{member.name} ({member.role})</span>
                       </label>
@@ -1642,7 +1559,7 @@ export default function CrewPage() {
 
             {/* Footer */}
             <div className="mt-12 pt-4 border-t border-slate-300 flex justify-between text-[10px] text-slate-500">
-              <span>Lodní deník Antigravity • Rozpis služeb</span>
+              <span>Lodní deník • Rozpis služeb</span>
               <span>List {idx + 1} z {groupedDailySchedules.length}</span>
             </div>
           </div>
@@ -1655,7 +1572,7 @@ export default function CrewPage() {
             background-color: white !important;
             color: black !important;
           }
-          nav, header, footer, .no-print, button, input, select {
+          main, nav, header, footer, .no-print, button, input, select {
             display: none !important;
           }
           #printable-schedule-area {

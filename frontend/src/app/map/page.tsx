@@ -3,7 +3,8 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
-import { vesselsApi, gpsApi, logbooksApi, entriesApi } from '@/lib/api';
+import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, MediaItem, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
+import { formatCoords } from '@/lib/units';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
@@ -15,6 +16,7 @@ interface GpsPoint {
   speed: number | null;
   course: number | null;
   timestamp: string;
+  source?: string | null;
 }
 
 interface Vessel {
@@ -125,14 +127,15 @@ export default function MapPage() {
   const [selectedVesselId, setSelectedVesselId] = useState<string>('');
   const [track, setTrack] = useState<GpsPoint[]>([]);
   const [entries, setEntries] = useState<LogbookEntry[]>([]);
+  const [photos, setPhotos] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [layer, setLayer] = useState<'osm' | 'seamap' | 'satellite'>('osm');
   const [showWindy, setShowWindy] = useState(false);
 
   // Modal form states for manual entry
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [newPointLat, setNewPointLat] = useState<number>(38.8300);
-  const [newPointLng, setNewPointLng] = useState<number>(20.7150);
+  const [newPointLat, setNewPointLat] = useState<string>('38.8300');
+  const [newPointLng, setNewPointLng] = useState<string>('20.7150');
   const [newPointSpeed, setNewPointSpeed] = useState<string>('5.0');
   const [newPointCourse, setNewPointCourse] = useState<string>('180');
   const [newPointTime, setNewPointTime] = useState<string>('');
@@ -141,7 +144,40 @@ export default function MapPage() {
   const [blockedEntries, setBlockedEntries] = useState(0);
   const [token, setToken] = useState<string | null>(null);
 
+  // Live SSE stream state
+  const [streamState, setStreamState] = useState<StreamConnectionState>('connecting');
+
+  // PWA watchPosition live broadcaster state
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const [sentGpsCount, setSentGpsCount] = useState(0);
+  const [broadcastError, setBroadcastError] = useState<string | null>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const lastSentPosRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
+  const wakeLockRef = useRef<any>(null);
+
+  // Tracking configuration modal state
+  const [isTrackingModalOpen, setIsTrackingModalOpen] = useState(false);
+  const [trackerConfig, setTrackerConfig] = useState<VesselTrackerConfig | null>(null);
+  const [trackerLoading, setTrackerLoading] = useState(false);
+  const [trackerError, setTrackerError] = useState<string | null>(null);
+  const [trackerNotice, setTrackerNotice] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [garminUrlInput, setGarminUrlInput] = useState('');
+  const [garminPasswordInput, setGarminPasswordInput] = useState('');
+  const [clearGarminPassword, setClearGarminPassword] = useState(false);
+  const [garminIntervalInput, setGarminIntervalInput] = useState('300');
+  const [trackerEnabledInput, setTrackerEnabledInput] = useState(true);
+  const [garminSyncing, setGarminSyncing] = useState(false);
+
+  // Time-Travel Replay state
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
+  const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
+
   const markersRef = useRef<any[]>([]);
+  const hasFittedBoundsRef = useRef<boolean>(false);
+  const prevLayerRef = useRef<'osm' | 'seamap' | 'satellite'>('osm');
 
   useEffect(() => {
     setMounted(true);
@@ -174,7 +210,7 @@ export default function MapPage() {
     };
 
     fetchVessels();
-  }, [token]);
+  }, [mounted, token]);
 
   // 2. Fetch track for selected vessel
   const fetchTrack = async (vesselId: string, silent = false) => {
@@ -202,8 +238,12 @@ export default function MapPage() {
       if (activeLogbook) {
         const entriesList = await entriesApi.list(activeLogbook.id, token);
         setEntries(entriesList);
+        mediaApi.list(activeLogbook.id, token)
+          .then((list) => setPhotos(list))
+          .catch(() => setPhotos([]));
       } else {
         setEntries([]);
+        setPhotos([]);
       }
     } catch (err) {
       console.error('Failed to fetch active logbook entries:', err);
@@ -211,18 +251,300 @@ export default function MapPage() {
   };
 
   useEffect(() => {
-    if (!selectedVesselId) return;
+    if (!selectedVesselId || !token) return;
+    hasFittedBoundsRef.current = false;
+    setReplayIndex(null);
+    setReplayPlaying(false);
     fetchTrack(selectedVesselId);
     fetchEntries(selectedVesselId);
 
-    // Poll for new live GPS track points and entries every 10 seconds silently
-    const interval = setInterval(() => {
-      fetchTrack(selectedVesselId, true);
-      fetchEntries(selectedVesselId);
-    }, 10000);
+    // Subscribe to live SSE GPS stream (JWT stays in Authorization header)
+    const unsubscribe = trackingApi.subscribeVesselStream(
+      selectedVesselId,
+      {
+        onStateChange: (state) => setStreamState(state),
+        onPoint: (incoming) => {
+          setTrack((prev) => {
+            if (prev.some((p) => p.id === incoming.id)) return prev;
+            const next = [...prev, incoming];
+            next.sort((a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime());
+            return next;
+          });
+        },
+      },
+      token,
+    );
 
-    return () => clearInterval(interval);
+    // Refresh logbook entries slowly (60s)
+    const entriesInterval = setInterval(() => {
+      fetchEntries(selectedVesselId);
+    }, 60000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(entriesInterval);
+    };
   }, [selectedVesselId, token]);
+
+  // Stop PWA live broadcast cleanly on unmount or vessel change
+  const stopLiveBroadcast = () => {
+    if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release?.().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    setIsBroadcasting(false);
+  };
+
+  useEffect(() => {
+    return () => stopLiveBroadcast();
+  }, [selectedVesselId]);
+
+  const toggleLiveBroadcast = async () => {
+    if (isBroadcasting) {
+      stopLiveBroadcast();
+      return;
+    }
+    if (!token || !selectedVesselId) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setBroadcastError('Prohlížeč nepodporuje GPS sledování.');
+      return;
+    }
+    setBroadcastError(null);
+    setSentGpsCount(0);
+    lastSentPosRef.current = null;
+    setIsBroadcasting(true);
+
+    try {
+      const navAny = navigator as any;
+      if (navAny.wakeLock?.request) {
+        wakeLockRef.current = await navAny.wakeLock.request('screen');
+      }
+    } catch {
+      // Wake Lock is optional; ignore denial/unsupported browsers
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const now = Date.now();
+        const prev = lastSentPosRef.current;
+        if (prev) {
+          const dtSec = (now - prev.time) / 1000;
+          const distM = getDistance(prev.lat, prev.lng, lat, lng);
+          // Adaptive send: >= 30s or >= 25m (and never faster than 5s)
+          if (dtSec < 5 || (dtSec < 30 && distM < 25)) return;
+        }
+        lastSentPosRef.current = { lat, lng, time: now };
+        const speedKn = pos.coords.speed !== null && pos.coords.speed !== undefined && Number.isFinite(pos.coords.speed)
+          ? Math.max(0, Number((pos.coords.speed * 1.943844).toFixed(2)))
+          : null;
+        const courseDeg = pos.coords.heading !== null && pos.coords.heading !== undefined && Number.isFinite(pos.coords.heading)
+          ? Number(pos.coords.heading.toFixed(1))
+          : null;
+        const altM = pos.coords.altitude !== null && pos.coords.altitude !== undefined && Number.isFinite(pos.coords.altitude)
+          ? Number(pos.coords.altitude.toFixed(1))
+          : null;
+
+        try {
+          const saved = await gpsApi.add({
+            vessel_id: selectedVesselId,
+            latitude: lat,
+            longitude: lng,
+            speed: speedKn,
+            course: courseDeg,
+            altitude: altM,
+            timestamp: new Date(pos.timestamp || now).toISOString(),
+          }, token) as GpsPoint;
+          setSentGpsCount((c) => c + 1);
+          setTrack((prevTrack) => {
+            if (prevTrack.some((p) => p.id === saved.id)) return prevTrack;
+            return [...prevTrack, saved].sort((a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime());
+          });
+        } catch (err: any) {
+          setBroadcastError(err?.message || 'Chyba při odesílání GPS bodu.');
+        }
+      },
+      (err) => {
+        if (err.code === 1) setBroadcastError('Přístup k poloze byl zamítnut.');
+        else if (err.code === 2) setBroadcastError('GPS signál není k dispozici.');
+        else setBroadcastError('Časový limit pro získání polohy.');
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
+    );
+  };
+
+  // Time-Travel Replay timer
+  useEffect(() => {
+    if (!replayPlaying || track.length < 2) return;
+    const stepMs = Math.max(80, Math.round(1000 / replaySpeed));
+    const timer = setInterval(() => {
+      setReplayIndex((idx) => {
+        const cur = idx === null ? 0 : idx;
+        if (cur >= track.length - 1) {
+          setReplayPlaying(false);
+          return track.length - 1;
+        }
+        return cur + 1;
+      });
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [replayPlaying, replaySpeed, track.length]);
+
+  // Animate replay boat marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || replayIndex === null || !track[replayIndex]) {
+      if (replayMarkerRef.current) {
+        replayMarkerRef.current.remove();
+        replayMarkerRef.current = null;
+      }
+      return;
+    }
+    const pt = track[replayIndex];
+    if (!replayMarkerRef.current) {
+      const el = document.createElement('div');
+      el.className = 'w-8 h-8 rounded-full bg-amber-500/90 border-2 border-white shadow-xl flex items-center justify-center text-base pointer-events-none';
+      el.textContent = '⛵';
+      replayMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([pt.longitude, pt.latitude])
+        .addTo(map);
+    } else {
+      replayMarkerRef.current.setLngLat([pt.longitude, pt.latitude]);
+    }
+  }, [replayIndex, track, layer]);
+
+  useEffect(() => {
+    return () => {
+      if (replayMarkerRef.current) {
+        replayMarkerRef.current.remove();
+        replayMarkerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Tracking modal helpers
+  const loadTrackerConfig = async () => {
+    if (!token || !selectedVesselId) return;
+    setTrackerLoading(true);
+    setTrackerError(null);
+    setTrackerNotice(null);
+    try {
+      const cfg = await trackingApi.getConfig(selectedVesselId, token);
+      setTrackerConfig(cfg);
+      setGarminUrlInput(cfg.garmin_kml_url || '');
+      setGarminPasswordInput('');
+      setClearGarminPassword(false);
+      setGarminIntervalInput(String(cfg.garmin_poll_interval_sec || 300));
+      setTrackerEnabledInput(cfg.is_enabled);
+    } catch (err: any) {
+      setTrackerConfig(null);
+      if (err?.status === 403) {
+        setTrackerError('Nastavení sledování může upravovat pouze vlastník plavidla.');
+      } else {
+        setTrackerError(err?.message || 'Nepodařilo se načíst nastavení sledování.');
+      }
+    } finally {
+      setTrackerLoading(false);
+    }
+  };
+
+  const handleOpenTrackingModal = () => {
+    setRevealedToken(null);
+    setIsTrackingModalOpen(true);
+    void loadTrackerConfig();
+  };
+
+  const handleRotateTrackingToken = async () => {
+    if (!token || !selectedVesselId) return;
+    if (trackerConfig?.has_token && !confirm('Vygenerovat nový tracking token? Dosavadní token přestane fungovat.')) return;
+    setTrackerError(null);
+    setTrackerNotice(null);
+    try {
+      const res = await trackingApi.rotateToken(selectedVesselId, token);
+      setRevealedToken(res.token);
+      setTrackerConfig(res.config);
+      setTrackerNotice('Nový token byl vygenerován. Uložte si jej — zobrazuje se pouze jednou.');
+    } catch (err: any) {
+      setTrackerError(err?.message || 'Chyba při generování tokenu.');
+    }
+  };
+
+  const handleRevokeTrackingToken = async () => {
+    if (!token || !selectedVesselId) return;
+    if (!confirm('Opravdu zneplatnit aktuální tracking token?')) return;
+    setTrackerError(null);
+    setTrackerNotice(null);
+    try {
+      await trackingApi.revokeToken(selectedVesselId, token);
+      setRevealedToken(null);
+      await loadTrackerConfig();
+      setTrackerNotice('Tracking token byl zneplatněn.');
+    } catch (err: any) {
+      setTrackerError(err?.message || 'Chyba při zneplatnění tokenu.');
+    }
+  };
+
+  const handleSaveTrackingConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !selectedVesselId) return;
+    setTrackerError(null);
+    setTrackerNotice(null);
+    const intervalNum = parseInt(garminIntervalInput, 10);
+    try {
+      const updated = await trackingApi.updateConfig(
+        selectedVesselId,
+        {
+          is_enabled: trackerEnabledInput,
+          garmin_kml_url: garminUrlInput.trim(),
+          garmin_password: garminPasswordInput ? garminPasswordInput : undefined,
+          clear_garmin_password: clearGarminPassword,
+          garmin_poll_interval_sec: Number.isFinite(intervalNum) ? Math.min(3600, Math.max(60, intervalNum)) : 300,
+        },
+        token,
+      );
+      setTrackerConfig(updated);
+      setGarminPasswordInput('');
+      setClearGarminPassword(false);
+      setTrackerNotice('Nastavení sledování uloženo.');
+    } catch (err: any) {
+      setTrackerError(err?.message || 'Chyba při ukládání nastavení.');
+    }
+  };
+
+  const handleSyncGarminNow = async () => {
+    if (!token || !selectedVesselId) return;
+    setGarminSyncing(true);
+    setTrackerError(null);
+    setTrackerNotice(null);
+    try {
+      const res = await trackingApi.syncGarmin(selectedVesselId, token);
+      if (res.status === 'ok') {
+        setTrackerNotice(`Garmin: ${res.message}`);
+        await fetchTrack(selectedVesselId, true);
+      } else {
+        setTrackerError(`Garmin: ${res.message}`);
+      }
+      await loadTrackerConfig();
+    } catch (err: any) {
+      setTrackerError(err?.message || 'Synchronizace Garmin selhala.');
+    } finally {
+      setGarminSyncing(false);
+    }
+  };
+
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setTrackerNotice(`${label} zkopírováno do schránky.`);
+    } catch {
+      setTrackerError('Kopírování do schránky se nezdařilo.');
+    }
+  };
 
   // Offline entries synchronizer for Map page
   useEffect(() => {
@@ -271,11 +593,14 @@ export default function MapPage() {
       updateMapData(map, track);
     });
 
-    // Add double-click/click listener to easily pick point on map
     map.on('click', (e: any) => {
+      const target = e.originalEvent?.target as HTMLElement | null;
+      if (target?.closest?.('.maplibregl-marker, .maplibregl-ctrl, .maplibregl-popup')) {
+        return;
+      }
       const { lng, lat } = e.lngLat;
-      setNewPointLat(lat);
-      setNewPointLng(lng);
+      setNewPointLat(lat.toFixed(6));
+      setNewPointLng(lng.toFixed(6));
       setNewPointTime(new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16));
       setIsModalOpen(true);
     });
@@ -339,10 +664,9 @@ export default function MapPage() {
           color = '#ef4444'; // red (>= 27 kn)
         }
 
-        // SVG Arrow pointing in the wind direction
-        // Note: wind direction degrees indicate where the wind is coming from.
-        // So the arrow (representing the air flow) should point to (wind_direction + 180) degrees.
-        const rotation = (wDir + 180) % 360;
+        // Glyph '➔' points East (90° compass) at 0deg CSS rotation.
+        // To point downwind (wDir + 180° compass), CSS rotation is (wDir + 90) % 360.
+        const rotation = (wDir + 90) % 360;
 
         windArrowHtml = `
           <div style="transform: rotate(${rotation}deg); color: ${color}; font-size: 16px; font-weight: bold; line-height: 1;" class="transition hover:scale-125 cursor-pointer">
@@ -351,9 +675,10 @@ export default function MapPage() {
         `;
       }
 
-      // 2. Main Marker Body (anchor or book icon)
-      const isIncident = entry.category === 'incident';
-      const markerChar = isIncident ? '🚨' : (entry.category === 'anchor' ? '⚓' : '📖');
+      // 2. Main Marker Body (consistent categories with /logbook/new)
+      const isIncident = entry.category === 'incident' || entry.category === 'safety';
+      const isAnchor = entry.category === 'anchor' || entry.category === 'port';
+      const markerChar = isIncident ? '🚨' : (isAnchor ? '⚓' : '📖');
       const markerBg = isIncident ? 'bg-red-500/20 border-red-500' : 'bg-blue-500/20 border-blue-500';
 
       el.innerHTML = `
@@ -363,28 +688,42 @@ export default function MapPage() {
         </div>
       `;
 
-      // 3. Popup on click
+      // 3. Build popup with DOM API + textContent to prevent Stored XSS
       const entryDate = parseDateSafely(entry.timestamp);
       const localTimeStr = entryDate.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
       const dateStr = entryDate.toLocaleDateString('cs-CZ');
 
-      const popupHtml = `
-        <div class="bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1.5 shadow-2xl leading-relaxed">
-          <div class="flex justify-between items-center border-b border-slate-700 pb-1.5 font-semibold text-slate-300 gap-4">
-            <span>${markerChar} Zápis v deníku</span>
-            <span>${dateStr} ${localTimeStr}</span>
-          </div>
-          <p class="font-medium text-slate-200">${entry.notes || 'Bez poznámky.'}</p>
-          <div class="grid grid-cols-2 gap-1.5 text-[10px] text-slate-400 pt-1 border-t border-slate-800">
-            <div>💨 Rychlost: ${entry.speed !== null && entry.speed !== undefined ? `${Number(entry.speed).toFixed(1)} kn` : 'N/A'}</div>
-            <div>🧭 Kurz: ${entry.course !== null && entry.course !== undefined ? `${Number(entry.course).toFixed(0)}°` : 'N/A'}</div>
-            <div>🌬️ Vítr: ${entry.wind_direction !== null && entry.wind_direction !== undefined ? `${Number(entry.wind_direction).toFixed(0)}°` : 'N/A'} / ${entry.wind_speed !== null && entry.wind_speed !== undefined ? `${Number(entry.wind_speed).toFixed(0)} kn` : 'N/A'}</div>
-            <div>🌡️ Teplota: ${entry.temperature !== null && entry.temperature !== undefined ? `${Number(entry.temperature).toFixed(1)} °C` : 'N/A'}</div>
-          </div>
-        </div>
-      `;
+      const popupEl = document.createElement('div');
+      popupEl.className = 'bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1.5 shadow-2xl leading-relaxed';
 
-      const popup = new maplibregl.Popup({ offset: 15, closeButton: false }).setHTML(popupHtml);
+      const headerEl = document.createElement('div');
+      headerEl.className = 'flex justify-between items-center border-b border-slate-700 pb-1.5 font-semibold text-slate-300 gap-4';
+      const titleSpan = document.createElement('span');
+      titleSpan.textContent = `${markerChar} Zápis v deníku`;
+      const timeSpan = document.createElement('span');
+      timeSpan.textContent = `${dateStr} ${localTimeStr}`;
+      headerEl.append(titleSpan, timeSpan);
+
+      const notesEl = document.createElement('p');
+      notesEl.className = 'font-medium text-slate-200 whitespace-pre-wrap';
+      notesEl.textContent = entry.notes || 'Bez poznámky.';
+
+      const statsEl = document.createElement('div');
+      statsEl.className = 'grid grid-cols-2 gap-1.5 text-[10px] text-slate-400 pt-1 border-t border-slate-800';
+      const cells = [
+        `💨 Rychlost: ${entry.speed !== null && entry.speed !== undefined ? `${Number(entry.speed).toFixed(1)} kn` : 'N/A'}`,
+        `🧭 Kurz: ${entry.course !== null && entry.course !== undefined ? `${Number(entry.course).toFixed(0)}°` : 'N/A'}`,
+        `🌬️ Vítr: ${entry.wind_direction !== null && entry.wind_direction !== undefined ? `${Number(entry.wind_direction).toFixed(0)}°` : 'N/A'} / ${entry.wind_speed !== null && entry.wind_speed !== undefined ? `${Number(entry.wind_speed).toFixed(0)} kn` : 'N/A'}`,
+        `🌡️ Teplota: ${entry.temperature !== null && entry.temperature !== undefined ? `${Number(entry.temperature).toFixed(1)} °C` : 'N/A'}`,
+      ];
+      cells.forEach((txt) => {
+        const cell = document.createElement('div');
+        cell.textContent = txt;
+        statsEl.appendChild(cell);
+      });
+      popupEl.append(headerEl, notesEl, statsEl);
+
+      const popup = new maplibregl.Popup({ offset: 15, closeButton: false }).setDOMContent(popupEl);
 
       const marker = new maplibregl.Marker({ element: el })
         .setLngLat([entry.longitude, entry.latitude])
@@ -394,15 +733,47 @@ export default function MapPage() {
       markersRef.current.push(marker);
     });
 
+    // Draw EXIF GPS photo markers using safe DOM API + textContent
+    photos.forEach((photo) => {
+      if (typeof photo.gps_latitude !== 'number' || typeof photo.gps_longitude !== 'number') return;
+      const pEl = document.createElement('div');
+      pEl.className = 'w-7 h-7 flex items-center justify-center rounded-full border-2 border-emerald-400 bg-slate-900/90 shadow-lg text-sm cursor-pointer hover:scale-110 transition';
+      pEl.textContent = '📷';
+
+      const popupEl = document.createElement('div');
+      popupEl.className = 'bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1 shadow-2xl';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'font-bold text-emerald-300';
+      titleEl.textContent = photo.caption || 'Fotografie z plavby';
+      const coordEl = document.createElement('div');
+      coordEl.className = 'font-mono text-[10px] text-slate-400';
+      coordEl.textContent = formatCoords(photo.gps_latitude, photo.gps_longitude, 5);
+      popupEl.append(titleEl, coordEl);
+      if (photo.taken_at) {
+        const timeEl = document.createElement('div');
+        timeEl.className = 'text-[10px] text-slate-400';
+        timeEl.textContent = parseDateSafely(photo.taken_at).toLocaleString('cs-CZ');
+        popupEl.appendChild(timeEl);
+      }
+
+      const pMarker = new maplibregl.Marker({ element: pEl })
+        .setLngLat([photo.gps_longitude, photo.gps_latitude])
+        .setPopup(new maplibregl.Popup({ offset: 15, closeButton: false }).setDOMContent(popupEl))
+        .addTo(map);
+      markersRef.current.push(pMarker);
+    });
+
     return () => {
       markersRef.current.forEach(m => m.remove());
       markersRef.current = [];
     };
-  }, [entries, layer, track]);
+  }, [entries, photos, layer, track]);
 
-  // 5. Update map style when layer changes, then restore track
+  // 5. Update map style only when layer actually changes
   useEffect(() => {
     if (!mapRef.current) return;
+    if (prevLayerRef.current === layer) return;
+    prevLayerRef.current = layer;
     mapRef.current.setStyle(getMapStyle(layer));
 
     const handleStyleLoad = () => {
@@ -494,13 +865,14 @@ export default function MapPage() {
       }
     });
 
-    // Automatically zoom/pan to center the track
-    if (coordinates.length > 0) {
+    // Fit bounds only on initial load for the selected vessel so polling never resets zoom/pan
+    if (coordinates.length > 0 && !hasFittedBoundsRef.current) {
       const bounds = coordinates.reduce((acc, coord) => {
         return acc.extend(coord as [number, number]);
       }, new maplibregl.LngLatBounds(coordinates[0] as [number, number], coordinates[0] as [number, number]));
 
       map.fitBounds(bounds, { padding: 50, maxZoom: 14 });
+      hasFittedBoundsRef.current = true;
     }
   };
 
@@ -554,14 +926,14 @@ export default function MapPage() {
   const handleOpenAddModal = () => {
     if (track.length > 0) {
       const last = track[track.length - 1];
-      setNewPointLat(last.latitude);
-      setNewPointLng(last.longitude);
+      setNewPointLat(last.latitude.toFixed(6));
+      setNewPointLng(last.longitude.toFixed(6));
       setNewPointSpeed(last.speed !== null ? last.speed.toString() : '5.0');
       setNewPointCourse(last.course !== null ? last.course.toString() : '180');
     } else if (mapRef.current) {
       const center = mapRef.current.getCenter();
-      setNewPointLat(center.lat);
-      setNewPointLng(center.lng);
+      setNewPointLat(center.lat.toFixed(6));
+      setNewPointLng(center.lng.toFixed(6));
     }
     setNewPointTime(new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16));
     setIsModalOpen(true);
@@ -574,8 +946,8 @@ export default function MapPage() {
     }
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        setNewPointLat(parseFloat(position.coords.latitude.toFixed(6)));
-        setNewPointLng(parseFloat(position.coords.longitude.toFixed(6)));
+        setNewPointLat(position.coords.latitude.toFixed(6));
+        setNewPointLng(position.coords.longitude.toFixed(6));
         if (position.coords.speed !== null && position.coords.speed !== undefined) {
           // Convert m/s to knots
           const speedKnots = position.coords.speed * 1.94384;
@@ -605,11 +977,18 @@ export default function MapPage() {
       return;
     }
 
+    const parsedLat = parseFloat(newPointLat);
+    const parsedLng = parseFloat(newPointLng);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng) || parsedLat < -90 || parsedLat > 90 || parsedLng < -180 || parsedLng > 180) {
+      alert('Zadejte platné souřadnice (Lat -90..90, Lng -180..180).');
+      return;
+    }
+
     try {
       await gpsApi.add({
         vessel_id: selectedVesselId,
-        latitude: newPointLat,
-        longitude: newPointLng,
+        latitude: parseFloat(newPointLat),
+        longitude: parseFloat(newPointLng),
         speed: newPointSpeed ? parseFloat(newPointSpeed) : null,
         course: newPointCourse ? parseFloat(newPointCourse) : null,
         timestamp: new Date(newPointTime).toISOString()
@@ -645,8 +1024,14 @@ export default function MapPage() {
 
   if (!token) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900">
-        <p className="text-slate-400">Pro zobrazení mapy se musíte přihlásit.</p>
+      <div className="min-h-screen bg-slate-900 flex flex-col">
+        <Navbar />
+        <main className="flex-1 flex flex-col items-center justify-center p-6 gap-4 text-center">
+          <p className="text-slate-300">Pro zobrazení mapy se musíte přihlásit.</p>
+          <Link href="/login" className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold transition">
+            Přihlásit se
+          </Link>
+        </main>
       </div>
     );
   }
@@ -659,28 +1044,28 @@ export default function MapPage() {
           {blockedEntries} zápisů vyžaduje ruční kontrolu po odmítnutí serverem. Data zůstala uložená v tomto prohlížeči; automatické opakování je zastavené.
         </p>
       )}
-      {/* Header with Navigation */}
-      <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex-shrink-0 flex flex-col gap-4">
-        <div className="flex items-center justify-between flex-wrap gap-4">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-lg text-sm font-medium transition flex items-center gap-1.5">
-              🏠 Domů
-            </Link>
-            <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-              ⚓ <span className="hidden sm:inline">Logbook</span>
-            </h1>
-          </div>
-          <nav className="flex items-center gap-4 flex-wrap">
-            <Link href="/logbook" className="text-slate-300 hover:text-white transition">Deník</Link>
-            <Link href="/map" className="text-white font-medium">Mapa</Link>
-            <Link href="/weather" className="text-slate-300 hover:text-white transition">Počasí</Link>
-            <Link href="/crew" className="text-slate-300 hover:text-white transition">Posádka</Link>
-            <Link href="/settings" className="text-slate-300 hover:text-white transition">Nastavení</Link>
-            <Link href="/help" className="text-slate-300 hover:text-white transition">Nápověda</Link>
-          </nav>
+      {/* Compact map action bar */}
+      <div className="bg-slate-800 border-b border-slate-700 px-4 py-2.5 flex-shrink-0 flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h1 className="text-base font-bold text-slate-100 flex items-center gap-2">
+            🗺️ Mapa & Trasa plavby
+          </h1>
+          {selectedVesselId && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                streamState === 'live'
+                  ? 'bg-emerald-950/70 border-emerald-700/60 text-emerald-300'
+                  : streamState === 'error'
+                  ? 'bg-red-950/70 border-red-700/60 text-red-300'
+                  : 'bg-amber-950/70 border-amber-700/60 text-amber-300'
+              }`}
+              title="Stav živého přenosu SSE"
+            >
+              {streamState === 'live' ? '● Live' : streamState === 'error' ? '● Offline' : '● Reconnect'}
+            </span>
+          )}
         </div>
-
-        <div className="flex items-center justify-between md:justify-end gap-4 border-t border-slate-700/40 pt-3 md:border-t-0 md:pt-0 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Vessel Selector / Warnings */}
           {vessels.length === 0 ? (
             <span className="text-xs text-red-400 font-semibold animate-pulse">
@@ -704,6 +1089,26 @@ export default function MapPage() {
           )}
 
           <button
+            onClick={() => void toggleLiveBroadcast()}
+            disabled={!selectedVesselId}
+            className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition shadow-md ${
+              isBroadcasting
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse'
+                : 'bg-slate-700 hover:bg-slate-600 disabled:bg-slate-800 text-slate-100 border border-slate-600'
+            }`}
+          >
+            {isBroadcasting ? `⏹ GPS (${sentGpsCount})` : '📍 Vysílat GPS'}
+          </button>
+
+          <button
+            onClick={handleOpenTrackingModal}
+            disabled={!selectedVesselId}
+            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 disabled:bg-slate-800 text-slate-100 border border-slate-600 rounded-lg text-xs sm:text-sm font-medium transition shadow-md"
+          >
+            📡 Sledování
+          </button>
+
+          <button
             onClick={handleOpenAddModal}
             disabled={!selectedVesselId}
             className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-700 text-white rounded-lg text-sm font-medium transition shadow-md"
@@ -711,7 +1116,14 @@ export default function MapPage() {
             + Přidat bod
           </button>
         </div>
-      </header>
+      </div>
+
+      {broadcastError && (
+        <div role="alert" className="bg-red-950/80 border-b border-red-800 text-red-200 px-4 py-1.5 text-xs flex justify-between items-center gap-2">
+          <span>GPS vysílání: {broadcastError}</span>
+          <button onClick={() => setBroadcastError(null)} className="text-red-300 hover:text-white font-bold">✕</button>
+        </div>
+      )}
 
       {/* Map layer controls, separate from native zoom */}
       <div className="flex flex-wrap gap-1 bg-slate-900/80 backdrop-blur border border-slate-700 p-1.5 rounded-lg">
@@ -766,10 +1178,75 @@ export default function MapPage() {
         <div className="relative w-full min-w-0 h-[55dvh] min-h-[360px] shrink-0 lg:shrink lg:flex-1 lg:h-full lg:min-h-0 bg-slate-950">
           <div ref={mapContainerRef} className="w-full h-full" />
 
-          {/* Quick Helper Banner */}
-          <div className="absolute bottom-4 left-4 z-10 bg-slate-900/90 border border-slate-700 px-3 py-1.5 rounded-lg text-xs text-slate-300 shadow-md pointer-events-none hidden sm:block">
-            📍 Kliknutím do mapy vyberete souřadnice a přidáte nový GPS bod.
-          </div>
+          {/* Quick Helper Banner (hidden while replay bar visible on small screens) */}
+          {track.length <= 1 && (
+            <div className="absolute bottom-4 left-4 z-10 bg-slate-900/90 border border-slate-700 px-3 py-1.5 rounded-lg text-xs text-slate-300 shadow-md pointer-events-none hidden sm:block">
+              📍 Kliknutím do mapy vyberete souřadnice a přidáte nový GPS bod.
+            </div>
+          )}
+
+          {/* Time-Travel Replay Bar */}
+          {track.length > 1 && (
+            <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl px-3 py-2 shadow-2xl flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)] sm:w-[430px]">
+              <button
+                type="button"
+                onClick={() => {
+                  if (replayIndex === null || replayIndex >= track.length - 1) {
+                    setReplayIndex(0);
+                    setReplayPlaying(true);
+                  } else {
+                    setReplayPlaying((p) => !p);
+                  }
+                }}
+                className="w-8 h-8 flex items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shrink-0"
+                title={replayPlaying ? 'Pozastavit přehrávání' : 'Přehrát trasu'}
+              >
+                {replayPlaying ? '⏸' : '▶'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : 1))}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-mono font-semibold shrink-0"
+                title="Rychlost přehrávání"
+              >
+                {replaySpeed}×
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={track.length - 1}
+                value={replayIndex ?? track.length - 1}
+                onChange={(e) => {
+                  setReplayPlaying(false);
+                  setReplayIndex(Number(e.target.value));
+                }}
+                aria-label="Časová osa plavby"
+                className="flex-1 min-w-[90px] accent-amber-400"
+              />
+              <div className="text-[10px] font-mono text-slate-300 shrink-0">
+                {(() => {
+                  const pt = track[replayIndex ?? track.length - 1];
+                  if (!pt) return '';
+                  const t = parseDateSafely(pt.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+                  const spd = typeof pt.speed === 'number' ? ` · ${pt.speed.toFixed(1)} kn` : '';
+                  return `${t}${spd}`;
+                })()}
+              </div>
+              {replayIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex(null);
+                  }}
+                  className="text-slate-400 hover:text-white text-xs font-bold px-1 shrink-0"
+                  title="Zpět na živou pozici"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
 
           {loading && (
             <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-20">
@@ -787,7 +1264,7 @@ export default function MapPage() {
         {/* Windy Radar side panel */}
         {showWindy && (
           <div className="w-full lg:w-96 bg-slate-900 border-t lg:border-l border-slate-700 flex flex-col flex-shrink-0 h-[420px] lg:h-full relative z-10">
-            <div className="p-3 border-b border-slate-700 flex justify-between items-center bg-slate-850">
+            <div className="p-3 border-b border-slate-700 flex justify-between items-center bg-slate-900">
               <span className="text-sm font-semibold text-orange-400 flex items-center gap-1.5">
                 💨 Windy Radar
               </span>
@@ -882,8 +1359,7 @@ export default function MapPage() {
                       </div>
                     </div>
                     <div className="flex justify-between text-slate-100 font-medium font-mono text-xs">
-                      <span>{typeof point.latitude === 'number' ? `${point.latitude.toFixed(5)}° N` : '--'}</span>
-                      <span>{typeof point.longitude === 'number' ? `${point.longitude.toFixed(5)}° E` : '--'}</span>
+                      <span>{formatCoords(point.latitude, point.longitude, 5)}</span>
                     </div>
                     <div className="flex justify-between text-[11px] text-slate-400 border-t border-slate-800/60 pt-1.5">
                       <span>Rychlost: {typeof point.speed === 'number' ? `${point.speed.toFixed(1)} kn` : '--'}</span>
@@ -901,7 +1377,7 @@ export default function MapPage() {
       {isModalOpen && (
         <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fadeIn">
           <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="bg-slate-750 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
+            <div className="bg-slate-900 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
               <h3 className="text-slate-100 font-bold flex items-center gap-2 text-lg">
                 📍 Nový GPS bod
               </h3>
@@ -932,7 +1408,7 @@ export default function MapPage() {
                     min="-90"
                     max="90"
                     value={newPointLat}
-                    onChange={(e) => setNewPointLat(parseFloat(e.target.value))}
+                    onChange={(e) => setNewPointLat(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 font-mono text-sm focus:outline-none focus:border-blue-500"
                     required
                   />
@@ -947,7 +1423,7 @@ export default function MapPage() {
                     min="-180"
                     max="180"
                     value={newPointLng}
-                    onChange={(e) => setNewPointLng(parseFloat(e.target.value))}
+                    onChange={(e) => setNewPointLng(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 font-mono text-sm focus:outline-none focus:border-blue-500"
                     required
                   />
@@ -1001,7 +1477,7 @@ export default function MapPage() {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2 bg-slate-700 hover:bg-slate-650 text-slate-300 rounded-lg text-sm font-medium transition"
+                  className="flex-1 py-2 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg text-sm font-medium transition"
                 >
                   Zrušit
                 </button>
@@ -1013,6 +1489,250 @@ export default function MapPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Live Tracking Configuration Modal */}
+      {isTrackingModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto">
+          <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-lg shadow-2xl overflow-hidden my-auto">
+            <div className="bg-slate-900 px-5 py-4 border-b border-slate-700 flex justify-between items-center">
+              <h3 className="text-slate-100 font-bold flex items-center gap-2 text-base">
+                📡 Živé sledování & Garmin inReach
+              </h3>
+              <button
+                onClick={() => setIsTrackingModalOpen(false)}
+                className="text-slate-400 hover:text-white transition text-xl font-bold"
+                aria-label="Zavřít nastavení sledování"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-sm">
+              {trackerLoading && (
+                <p className="text-slate-400 text-xs">Načítám konfiguraci...</p>
+              )}
+              {trackerError && (
+                <div role="alert" className="bg-red-950/70 border border-red-700/70 text-red-200 rounded-lg p-3 text-xs">
+                  {trackerError}
+                </div>
+              )}
+              {trackerNotice && (
+                <div className="bg-emerald-950/70 border border-emerald-700/70 text-emerald-200 rounded-lg p-3 text-xs">
+                  {trackerNotice}
+                </div>
+              )}
+
+              {trackerConfig && (
+                <>
+                  {/* Status summary */}
+                  <div className="bg-slate-900/60 border border-slate-700/70 rounded-lg p-3 flex flex-wrap justify-between gap-2 text-xs text-slate-300">
+                    <div>Poslední bod: <span className="font-mono text-slate-100">{trackerConfig.last_point_at ? parseDateSafely(trackerConfig.last_point_at).toLocaleString('cs-CZ') : 'žádný'}</span></div>
+                    <div>Zdroj: <span className="font-mono text-blue-300">{trackerConfig.last_source || '—'}</span></div>
+                  </div>
+
+                  {/* Token management */}
+                  <div className="space-y-2 border-t border-slate-700 pt-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-300">Tracking Token</span>
+                      <span className="text-xs font-mono text-slate-400">
+                        {trackerConfig.has_token ? `${trackerConfig.token_prefix}…` : 'Nenastaven'}
+                      </span>
+                    </div>
+
+                    {revealedToken && (
+                      <div className="bg-amber-950/60 border border-amber-600/60 rounded-lg p-3 space-y-2">
+                        <p className="text-[11px] text-amber-200 font-semibold">Zkopírujte token nyní — znovu se již nezobrazí:</p>
+                        <div className="flex items-center gap-2">
+                          <code className="flex-1 bg-slate-950 px-2 py-1.5 rounded text-[11px] text-amber-100 font-mono break-all select-all">
+                            {revealedToken}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void copyToClipboard(revealedToken, 'Token')}
+                            className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold shrink-0"
+                          >
+                            Kopírovat
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => void handleRotateTrackingToken()}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold"
+                      >
+                        {trackerConfig.has_token ? 'Rotovat token' : 'Vygenerovat token'}
+                      </button>
+                      {trackerConfig.has_token && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeTrackingToken()}
+                          className="px-3 py-1.5 bg-red-900/70 hover:bg-red-800 border border-red-700/60 text-red-100 rounded-lg text-xs font-semibold"
+                        >
+                          Zneplatnit
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Endpoint URLs */}
+                  <div className="space-y-2 border-t border-slate-700 pt-3">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Mobilní aplikace (HTTP ingest)</p>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] text-slate-400">OwnTracks (POST JSON, token v Bearer / Basic / X-Tracking-Token):</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={trackerConfig.owntracks_url}
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-[11px] font-mono text-slate-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void copyToClipboard(trackerConfig.owntracks_url, 'OwnTracks URL')}
+                          className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-xs shrink-0"
+                        >
+                          Kopírovat
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] text-slate-400">Traccar Client / OsmAnd (GET/POST, parametr id nebo token):</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={trackerConfig.osmand_url}
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-[11px] font-mono text-slate-200"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void copyToClipboard(trackerConfig.osmand_url, 'OsmAnd URL')}
+                          className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-xs shrink-0"
+                        >
+                          Kopírovat
+                        </button>
+                      </div>
+                    </div>
+                    {trackerConfig.signalk_url && (
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] text-slate-400">Signal K / NMEA 2000 (POST Delta JSON):</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={trackerConfig.signalk_url}
+                            className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-[11px] font-mono text-slate-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void copyToClipboard(trackerConfig.signalk_url!, 'Signal K URL')}
+                            className="px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded text-xs shrink-0"
+                          >
+                            Kopírovat
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Garmin MapShare KML form */}
+                  <form onSubmit={handleSaveTrackingConfig} className="space-y-3 border-t border-slate-700 pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Garmin inReach (MapShare KML)</p>
+                      <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={trackerEnabledInput}
+                          onChange={(e) => setTrackerEnabledInput(e.target.checked)}
+                          className="accent-blue-500"
+                        />
+                        Aktivní
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">MapShare KML URL (https://share.garmin.com/Feed/Share/...)</label>
+                      <input
+                        type="url"
+                        value={garminUrlInput}
+                        onChange={(e) => setGarminUrlInput(e.target.value)}
+                        placeholder="https://share.garmin.com/Feed/Share/..."
+                        className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-slate-100 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Heslo MapShare {trackerConfig.has_garmin_password ? '(uloženo)' : '(volitelné)'}
+                        </label>
+                        <input
+                          type="password"
+                          value={garminPasswordInput}
+                          onChange={(e) => setGarminPasswordInput(e.target.value)}
+                          placeholder={trackerConfig.has_garmin_password ? '•••••• (ponechat)' : 'Bez hesla'}
+                          disabled={clearGarminPassword}
+                          className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-blue-500 disabled:opacity-50"
+                        />
+                        {trackerConfig.has_garmin_password && (
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-1">
+                            <input
+                              type="checkbox"
+                              checked={clearGarminPassword}
+                              onChange={(e) => setClearGarminPassword(e.target.checked)}
+                            />
+                            Odstranit uložené heslo
+                          </label>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">Interval dotazování (s, min. 60)</label>
+                        <input
+                          type="number"
+                          min={60}
+                          max={3600}
+                          value={garminIntervalInput}
+                          onChange={(e) => setGarminIntervalInput(e.target.value)}
+                          className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-slate-100 focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    {trackerConfig.last_garmin_status && (
+                      <p className="text-[11px] text-slate-400">
+                        Stav Garmin: <span className="text-slate-200">{trackerConfig.last_garmin_status}</span>
+                        {trackerConfig.last_garmin_poll_at && (
+                          <> ({parseDateSafely(trackerConfig.last_garmin_poll_at).toLocaleString('cs-CZ')})</>
+                        )}
+                      </p>
+                    )}
+
+                    <div className="flex gap-2 flex-wrap pt-1">
+                      <button
+                        type="submit"
+                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold"
+                      >
+                        Uložit nastavení
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSyncGarminNow()}
+                        disabled={garminSyncing || !trackerConfig.garmin_kml_url}
+                        className="px-4 py-1.5 bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 text-white rounded-lg text-xs font-semibold"
+                      >
+                        {garminSyncing ? 'Synchronizuji...' : '🔄 Synchronizovat Garmin'}
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

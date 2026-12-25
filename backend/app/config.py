@@ -1,5 +1,5 @@
 """Application configuration."""
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import model_validator
 from pathlib import Path
 from typing import List, Optional
@@ -11,10 +11,12 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY_FILE: Optional[str] = None
     ENABLE_SPARROW: bool = False
     ENABLE_TELEGRAM: bool = False
+    ENABLE_GARMIN_POLLER: bool = True
     APP_NAME: str = "Logbook"
     APP_VERSION: str = "1.0.0"
-    DEBUG: bool = True
-    DATABASE_URL: str = "sqlite:////home/wwwenda/logbook/backend/logbook.db"
+    APP_PUBLIC_URL: str = "https://denik.namornici.online"
+    DEBUG: bool = False
+    DATABASE_URL: str = "sqlite:///./data/logbook.sqlite"
     REDIS_URL: str = "redis://localhost:6379/0"
     SECRET_KEY: str = "change-me-in-production-secret-key-32chars"
     ALGORITHM: str = "HS256"
@@ -23,16 +25,14 @@ class Settings(BaseSettings):
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:3001",
-        "http://localhost:5173",
-        "http://100.76.175.109:3000",
-        "http://100.76.175.109:3001",
-        "http://100.76.175.109:8000",
-        "http://10.0.1.199:3000",
-        "http://10.0.1.199:3001",
-        "http://10.0.1.199:8000",
+        "http://localhost:3031",
+        "https://denik.namornici.online",
+        "https://namornici.online",
     ]
     STORAGE_PATH: str = "./storage"
     AI_ENABLED: bool = True
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    OPENROUTER_MODEL: str = "google/gemini-2.5-flash"
     OLLAMA_URL: str = "http://localhost:11434"
     GOOGLE_API_KEY: Optional[str] = None
     OPENROUTER_API_KEY: Optional[str] = None
@@ -56,9 +56,7 @@ class Settings(BaseSettings):
                 raise ValueError("AI key must come from a runtime file")
         return self
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
 settings = Settings()

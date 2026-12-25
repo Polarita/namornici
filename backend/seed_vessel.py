@@ -1,73 +1,65 @@
-"""Seed database with a default vessel and active logbook for all existing users."""
-import sqlite3
-import uuid
-from datetime import datetime
+"""Seed database with default modules and an optional sample vessel/logbook."""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+_BACKEND_ROOT = Path(__file__).resolve().parent
+if str(_BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_ROOT))
+
+from app.database import Base, engine, SessionLocal
+from app.models import User, Vessel, Logbook
+from app.services.seed_modules import seed_default_modules
+
 
 def seed():
-    conn = sqlite3.connect('/home/wwwenda/logbook/backend/logbook.db')
-    cursor = conn.cursor()
-    
-    # 1. Find all users
-    cursor.execute("SELECT id, username FROM users")
-    rows = cursor.fetchall()
-    if not rows:
-        print("No users found in database.")
-        conn.close()
-        return
-        
-    for user_id, username in rows:
-        print(f"Seeding for user '{username}' with ID: {user_id}")
-        
-        # 2. Check if vessel already exists
-        cursor.execute("SELECT id FROM vessels WHERE owner_id = ?", (user_id,))
-        vessel_row = cursor.fetchone()
-        if vessel_row:
-            vessel_id = vessel_row[0]
-            print(f"  Vessel already exists with ID: {vessel_id}")
-        else:
-            vessel_id = str(uuid.uuid4())
-            cursor.execute(
-                "INSERT INTO vessels (id, owner_id, name, imo, mmsi, call_sign, port, vessel_type, length, beam, draft, year_built, flag_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (vessel_id, user_id, "Wendyho Loď", "9912345", "270123456", "OL1234", "Lefkas Marina - Lefkada", "Sailing Yacht", 14.5, 4.25, 2.10, 2022, "CZ", datetime.utcnow().isoformat())
-            )
-            print(f"  Created vessel 'Wendyho Loď' with ID: {vessel_id}")
-            
-        # 3. Check if active logbook already exists
-        cursor.execute("SELECT id FROM logbooks WHERE vessel_id = ? AND status = 'active'", (vessel_id,))
-        logbook_row = cursor.fetchone()
-        if logbook_row:
-            logbook_id = logbook_row[0]
-            print(f"  Active logbook already exists with ID: {logbook_id}")
-        else:
-            logbook_id = str(uuid.uuid4())
-            cursor.execute(
-                "INSERT INTO logbooks (id, vessel_id, title, voyage_from, voyage_to, status, started_at, closed_at, signed_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (logbook_id, vessel_id, "Plavba - SOPHIA (D-Marin Lefkas → Jižní Jónské moře)", "D-Marin Lefkas", "Jižní Jónské moře", "active", datetime.utcnow().isoformat(), None, None, datetime.utcnow().isoformat())
-            )
-            print(f"  Created active logbook 'Zkušební plavba Jadran' with ID: {logbook_id}")
-            
-    # 4. Check and seed default modules
-    cursor.execute("SELECT COUNT(*) FROM modules")
-    modules_count = cursor.fetchone()[0]
-    if modules_count == 0:
-        default_modules = [
-            ("logbook", "Lodní deník (Core)", "1.0.0", "Hlavní jádro lodního deníku splňující legislativní standardy IMO.", "📖", 1, 1),
-            ("gps", "GPS Tracker", "1.0.0", "Automatické logování a zpracování GPS souřadnic plavidla.", "🗺️", 1, 1),
-            ("ai-copilot", "AI Copilot (Gemini)", "1.0.0", "Hlasové logování a automatická analýza zápisů přes Gemini 3.6.", "🤖", 1, 1),
-            ("weather", "Meteostanice (Weather)", "1.0.0", "Proxy modul pro stahování počasí z modelů Open-Meteo.", "🌤️", 1, 1),
-            ("export", "Exporty & Podpis", "1.0.0", "Export lodního deníku do podepsaného PDF a GPX trasy.", "📤", 1, 1),
-        ]
-        for slug, name, version, desc, icon, is_active, is_installed in default_modules:
-            m_id = str(uuid.uuid4())
-            cursor.execute(
-                "INSERT INTO modules (id, name, slug, version, description, icon, is_active, is_installed, config, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (m_id, name, slug, version, desc, icon, is_active, is_installed, "{}", datetime.utcnow().isoformat())
-            )
-            print(f"  Created default module '{name}'")
-        
-    conn.commit()
-    conn.close()
-    print("Database seeding completed successfully.")
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_default_modules(db)
+        users = db.query(User).all()
+        if not users:
+            print("No users found in database; default modules seeded.")
+            return
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        for user in users:
+            vessel = db.query(Vessel).filter(Vessel.owner_id == user.id).first()
+            if not vessel:
+                vessel = Vessel(
+                    owner_id=user.id,
+                    name="Moje loď",
+                    port="D-Marin Lefkas",
+                    vessel_type="Sailing Yacht",
+                    length=14.5,
+                    beam=4.25,
+                    draft=2.1,
+                    year_built=2022,
+                    flag_state="CZ",
+                    created_at=now,
+                )
+                db.add(vessel)
+                db.flush()
+                print(f"Created sample vessel for {user.username}")
+            logbook = db.query(Logbook).filter(Logbook.vessel_id == vessel.id, Logbook.status == "active").first()
+            if not logbook:
+                lb = Logbook(
+                    vessel_id=vessel.id,
+                    vessel_name=vessel.name,
+                    title=f"Plavba - {vessel.name}",
+                    voyage_from=vessel.port or "Start",
+                    voyage_to="Cíl",
+                    status="active",
+                    is_public=False,
+                    started_at=now,
+                    created_at=now,
+                )
+                db.add(lb)
+                print(f"Created sample active logbook for {user.username}")
+        db.commit()
+        print("Database seeding completed successfully.")
+    finally:
+        db.close()
+
 
 if __name__ == "__main__":
     seed()

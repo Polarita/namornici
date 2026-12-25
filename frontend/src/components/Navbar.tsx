@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useTranslation } from '@/lib/i18n';
+import { clearOfflineCache } from '@/lib/offline-idb';
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -18,6 +19,10 @@ export default function Navbar() {
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('refresh_token');
+    localStorage.removeItem('selectedVesselId');
+    localStorage.removeItem('selectedLogbookId');
+    void clearOfflineCache();
+    setToken(null);
     router.push('/login');
   };
 

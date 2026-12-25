@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { entriesApi, gpsApi, logbooksApi, ApiError } from '@/lib/api';
+import { entriesApi, gpsApi, logbooksApi, aiApi, ApiError } from '@/lib/api';
 import { enqueueOfflineEntry, removePendingEntry } from '@/lib/offline-entries';
 
 function NewLogbookEntryForm() {
@@ -20,7 +20,115 @@ function NewLogbookEntryForm() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [offlineSaved, setOfflineSaved] = useState(false);
   const submitting = useRef(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceHint, setVoiceHint] = useState('');
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const speechRecRef = useRef<any>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      speechRecRef.current?.stop?.();
+    };
+  }, []);
+
+  function startBrowserSpeechFallback() {
+    const win = window as any;
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setError('Serverový přepis hlasu není nakonfigurován a tento prohlížeč nepodporuje Web Speech API.');
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'cs-CZ';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    speechRecRef.current = rec;
+    setVoiceHint('Naslouchám (prohlížeč, cs-CZ)...');
+    setIsRecording(true);
+    rec.onresult = (ev: any) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript || '';
+      if (transcript) {
+        setNotes((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        setVoiceHint('Text doplněn z lokálního přepisu.');
+      }
+    };
+    rec.onerror = () => setVoiceHint('Rozpoznávání řeči bylo přerušeno.');
+    rec.onend = () => setIsRecording(false);
+    rec.start();
+  }
+
+  async function handleVoiceToggle() {
+    if (isRecording) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      speechRecRef.current?.stop?.();
+      setIsRecording(false);
+      return;
+    }
+    if (!token) return;
+    setError('');
+    setVoiceHint('');
+
+    if (typeof window === 'undefined' || !navigator.onLine) {
+      startBrowserSpeechFallback();
+      return;
+    }
+
+    if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunksRef.current = [];
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        };
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          if (blob.size === 0) return;
+          setVoiceBusy(true);
+          setVoiceHint('Přepisuji hlasový zápis...');
+          try {
+            const res = await aiApi.voiceToLog(blob, 'note.webm', token);
+            if (res.text) {
+              setNotes((prev) => (prev ? `${prev} ${res.text}` : res.text));
+              if (res.suggested_category) setCategory(res.suggested_category);
+              setVoiceHint(`Přepsáno (navržená kategorie: ${res.suggested_category || 'navigation'}).`);
+            }
+          } catch (err: any) {
+            if (err instanceof ApiError && err.status === 503) {
+              setVoiceHint('Serverový AI přepis není aktivní — použijte prosím lokální diktování.');
+              startBrowserSpeechFallback();
+            } else {
+              setError(err?.message || 'Hlasový přepis selhal.');
+              setVoiceHint('');
+            }
+          } finally {
+            setVoiceBusy(false);
+          }
+        };
+        recorder.start();
+        setIsRecording(true);
+        setVoiceHint('Nahrávám... Klikněte znovu pro zastavení a přepis.');
+        return;
+      } catch {
+        startBrowserSpeechFallback();
+        return;
+      }
+    }
+    startBrowserSpeechFallback();
+  }
 
   // Form Fields
   const [timestamp, setTimestamp] = useState('');
@@ -147,9 +255,9 @@ function NewLogbookEntryForm() {
       if (typeof window !== 'undefined' && !navigator.onLine) {
         enqueueOfflineEntry({ logbookId, payload, token });
         
-        setSuccess(true);
+        setOfflineSaved(true);
         setError('Uloženo offline. Zápis se automaticky odešle, jakmile získáte signál.');
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           router.push('/logbook');
         }, 3000);
         return;
@@ -173,7 +281,7 @@ function NewLogbookEntryForm() {
         }
         setSuccess(true);
         
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           router.push('/logbook');
         }, 1000);
       } catch (err: unknown) {
@@ -184,9 +292,9 @@ function NewLogbookEntryForm() {
         // exact operation persisted and must keep that identity.
         if (!operationId) enqueueOfflineEntry({ logbookId, payload, token });
         
-        setSuccess(true);
+        setOfflineSaved(true);
         setError('Detekován výpadek spojení. Uloženo offline pro budoucí synchronizaci.');
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           router.push('/logbook');
         }, 3000);
       }
@@ -232,12 +340,12 @@ function NewLogbookEntryForm() {
         </div>
 
         {error && (
-          <div className="p-4 bg-red-900/40 border border-red-700 rounded-lg text-red-200">
+          <div className={`p-4 rounded-lg border ${offlineSaved ? 'bg-amber-900/40 border-amber-700 text-amber-200' : 'bg-red-900/40 border-red-700 text-red-200'}`}>
             {error}
           </div>
         )}
 
-        {success && (
+        {success && !offlineSaved && (
           <div className="p-4 bg-green-900/40 border border-green-700 rounded-lg text-green-200">
             Zápis byl úspěšně vytvořen! Přesměrovávám...
           </div>
@@ -278,7 +386,22 @@ function NewLogbookEntryForm() {
             </div>
 
             <div>
-              <label className="block text-sm text-slate-300 font-medium mb-1">Poznámky / Hlášení</label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="block text-sm text-slate-300 font-medium">Poznámky / Hlášení</label>
+                <button
+                  type="button"
+                  onClick={() => void handleVoiceToggle()}
+                  disabled={voiceBusy}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                    isRecording
+                      ? 'bg-red-600 hover:bg-red-500 text-white animate-pulse'
+                      : 'bg-indigo-700 hover:bg-indigo-600 disabled:bg-slate-700 text-white'
+                  }`}
+                >
+                  {voiceBusy ? 'Přepisuji...' : isRecording ? '⏹ Zastavit diktování' : '🎙️ Nadiktovat zápis'}
+                </button>
+              </div>
+              {voiceHint && <p className="text-[11px] text-indigo-300 mb-1.5">{voiceHint}</p>}
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -506,7 +629,7 @@ function NewLogbookEntryForm() {
             </Link>
             <button
               type="submit"
-              disabled={loading || success}
+              disabled={loading || success || offlineSaved}
               className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-600 text-white rounded-lg font-bold transition text-sm"
             >
               {loading ? 'Ukládám...' : 'Uložit zápis'}

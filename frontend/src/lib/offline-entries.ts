@@ -36,11 +36,42 @@ function readQueue(): PendingEntry[] {
   return queue;
 }
 
+
+function mirrorQueueBestEffort(items: PendingEntry[]): void {
+  try {
+    if (typeof indexedDB === 'undefined') return;
+    const req = indexedDB.open('namornici-logbook-offline', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('queue')) {
+        db.createObjectStore('queue', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('snapshots')) {
+        db.createObjectStore('snapshots');
+      }
+    };
+    req.onsuccess = () => {
+      try {
+        const db = req.result;
+        const tx = db.transaction('queue', 'readwrite');
+        const store = tx.objectStore('queue');
+        store.clear();
+        for (const item of items) store.put(item);
+      } catch {
+        // Ignore mirror write failures; localStorage remains canonical
+      }
+    };
+  } catch {
+    // Ignore environments without IndexedDB
+  }
+}
+
 export function enqueueOfflineEntry(entry: Omit<PendingEntry, 'id' | 'requestKey' | 'blockedStatus'>): string {
   const queue = readQueue();
   const id = crypto.randomUUID();
   queue.push({ ...entry, id, requestKey: id });
   localStorage.setItem(KEY, JSON.stringify(queue));
+  mirrorQueueBestEffort(queue);
   return id;
 }
 
@@ -49,7 +80,9 @@ export function blockedEntryCount(): number {
 }
 
 export function removePendingEntry(id: string): void {
-  localStorage.setItem(KEY, JSON.stringify(readQueue().filter(row => row.id !== id)));
+  const remaining = readQueue().filter(row => row.id !== id);
+  localStorage.setItem(KEY, JSON.stringify(remaining));
+  mirrorQueueBestEffort(remaining);
 }
 
 let inFlight: Promise<number> | null = null;

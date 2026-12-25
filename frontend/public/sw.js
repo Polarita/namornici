@@ -1,0 +1,131 @@
+const SHELL_CACHE = 'logbook-shell-v1';
+const TILES_CACHE = 'logbook-tiles-v1';
+const MAX_TILES = 250;
+const SHELL_URLS = [
+  '/',
+  '/logbook',
+  '/logbook/new',
+  '/map',
+  '/weather',
+  '/gallery',
+  '/manifest.json',
+  '/icon.svg',
+];
+
+async function trimTileCache() {
+  try {
+    const cache = await caches.open(TILES_CACHE);
+    const keys = await cache.keys();
+    if (keys.length > MAX_TILES) {
+      const overflow = keys.length - MAX_TILES;
+      for (let i = 0; i < overflow; i++) {
+        await cache.delete(keys[i]);
+      }
+    }
+  } catch {
+    // Ignore quota/cache errors
+  }
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      for (const url of SHELL_URLS) {
+        try {
+          await cache.add(url);
+        } catch {
+          // Best effort precache
+        }
+      }
+    }).then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((names) =>
+      Promise.all(
+        names
+          .filter((name) => name !== SHELL_CACHE && name !== TILES_CACHE)
+          .map((name) => caches.delete(name)),
+      ),
+    ).then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+
+  // Never cache API calls, SSE streams, or authenticated backend endpoints
+  if (url.pathname.startsWith('/api/') || url.pathname.includes('/api/v1/')) {
+    return;
+  }
+
+  // Map tiles (OSM & OpenSeaMap): Stale-While-Revalidate
+  if (
+    url.hostname.endsWith('tile.openstreetmap.org') ||
+    url.hostname === 'tiles.openseamap.org'
+  ) {
+    event.respondWith(
+      caches.open(TILES_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        const networkPromise = fetch(req)
+          .then((res) => {
+            if (res && res.ok) {
+              cache.put(req, res.clone()).then(() => trimTileCache());
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || networkPromise;
+      }),
+    );
+    return;
+  }
+
+  // Only handle same-origin app assets and navigations below
+  if (url.origin !== self.location.origin) return;
+
+  // Next static bundles & PWA assets: Cache-First
+  if (
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname === '/icon.svg' ||
+    url.pathname === '/manifest.json'
+  ) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        });
+      }),
+    );
+    return;
+  }
+
+  // HTML navigations: Network-First with cold-offline fallback to cached route or '/'
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match(req);
+          if (cached) return cached;
+          return (await caches.match('/')) || new Response('Offline', { status: 503 });
+        }),
+    );
+  }
+});

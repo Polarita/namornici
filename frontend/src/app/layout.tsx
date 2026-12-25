@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { appPath } from '@/lib/paths';
+import PwaRegistrar from '@/components/PwaRegistrar';
 
 export const metadata: Metadata = {
   title: 'Logbook — Smart Maritime Logbook',
@@ -16,7 +17,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   themeColor: '#0f172a',
 };
 
@@ -28,6 +28,7 @@ export default function RootLayout({
   return (
     <html lang="cs">
       <body className="bg-slate-900 text-slate-100 antialiased">
+        <PwaRegistrar />
         {children}
       </body>
     </html>

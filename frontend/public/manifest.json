@@ -1,16 +1,25 @@
 {
+  "id": "/",
   "name": "Logbook — Smart Maritime Logbook",
   "short_name": "Logbook",
-  "description": "AI-driven modular logbook for sailors",
+  "description": "AI-driven modular logbook for sailors and yachtsmen",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f172a",
-  "theme_color": "#1e40af",
+  "theme_color": "#0f172a",
   "orientation": "any",
   "categories": [
     "navigation",
     "utilities"
   ],
   "lang": "cs",
-  "scope": "./"
+  "scope": "./",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

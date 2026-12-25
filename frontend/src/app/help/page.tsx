@@ -20,20 +20,7 @@ export default function HelpPage() {
   return (
     <div className="min-h-screen bg-[#08090a] text-[#f7f8f8] font-sans selection:bg-[#5e6ad2]/30 selection:text-white">
       <Navbar />
-      {/* Google Fonts Link */}
-      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-      
-      <style dangerouslySetInnerHTML={{ __html: `
-        body {
-          font-family: 'Inter', system-ui, -apple-system, sans-serif;
-          background-color: #08090a;
-        }
-        .font-mono-custom {
-          font-family: 'JetBrains Mono', monospace;
-        }
-      `}} />
-
-      {/* Header */}
+{/* Header */}
       <header className="bg-[#0f1011] border-b border-white/[0.05] px-6 py-4 sticky top-0 z-50 backdrop-blur-md bg-opacity-80">
         <div className="flex items-center justify-between max-w-4xl mx-auto">
           <Link href="/" className="flex items-center gap-2.5 text-decoration-none group">
@@ -152,11 +139,11 @@ export default function HelpPage() {
                   <ol className="list-decimal list-inside text-xs text-[#8a8f98] space-y-1.5">
                     <li>V chatu s botem klikněte na ikonu <strong>Sponky (Příloha)</strong>.</li>
                     <li>Vyberte možnost <strong>Poloha (Location)</strong>.</li>
-                    <li>Zvolte **Sdílet moji polohu živě... (Share My Live Location...)**.</li>
+                    <li>Zvolte <strong>Sdílet moji polohu živě... (Share My Live Location...)</strong>.</li>
                     <li>Vyberte časové období (např. 8 hodin nebo na dobu neurčitou).</li>
                   </ol>
                   <p className="text-xs text-yellow-400/80 mt-2 bg-yellow-950/20 border border-yellow-700/30 p-2.5 rounded">
-                    ⚠️ *Poznámka:* Ujistěte se, že má aplikace Telegram v nastavení telefonu povolený přístup k polohám "Vždy na pozadí", aby se trasa přenášela i při zamknutém displeji.
+                    ⚠️ <em>Poznámka:</em> Ujistěte se, že má aplikace Telegram v nastavení telefonu povolený přístup k polohám "Vždy na pozadí", aby se trasa přenášela i při zamknutém displeji.
                   </p>
                 </div>
               </div>
@@ -167,10 +154,10 @@ export default function HelpPage() {
                 <div>
                   <h4 className="text-sm font-semibold text-white mb-1">AI Zápisník plavby (Hlasem i Textem)</h4>
                   <p className="text-xs text-[#8a8f98] leading-relaxed mb-2">
-                    Cokoliv botovi napíšete, se automaticky zaznamená jako záznam do Vašeho aktivního deníku. Můžete také poslat **hlasovou zprávu**:
+                    Cokoliv botovi napíšete, se automaticky zaznamená jako záznam do Vašeho aktivního deníku. Můžete také poslat <strong>hlasovou zprávu</strong>:
                   </p>
                   <p className="text-xs text-[#8a8f98] leading-relaxed">
-                    Díky integraci s <strong>Gemini 3.6 Flash API</strong> bot nahrávku analyzuje, přepíše ji do češtiny a automaticky z ní extrahuje parametry jako je <em>kurz lodi, rychlost plavby, síla a směr větru, barometrický tlak</em> a uloží je do patřičných kolonek v deníku.
+                    Díky integraci s <strong>Gemini AI API</strong> bot nahrávku analyzuje, přepíše ji do češtiny a automaticky z ní extrahuje parametry jako je <em>kurz lodi, rychlost plavby, síla a směr větru, barometrický tlak</em> a uloží je do patřičných kolonek v deníku.
                   </p>
                   <div className="mt-2.5 p-2.5 bg-white/[0.02] border border-white/[0.05] rounded text-[11px] font-mono-custom text-[#7170ff]">
                     Příklad: "Kurz 180, rychlost 7 uzlů, fouká severní vítr 15 uzlů, tlak 1012 hPa. Vyplouváme z mariny."
@@ -184,7 +171,7 @@ export default function HelpPage() {
                 <div>
                   <h4 className="text-sm font-semibold text-white mb-1">Příkaz /mob (Muž přes palubu) a Strážce polohy</h4>
                   <p className="text-xs text-[#8a8f98] leading-relaxed mb-2">
-                    Bezpečnost na moři je klíčová. Njoror obsahuje dva nouzové/ochranné systémy přes Telegram:
+                    Bezpečnost na moři je klíčová. Logbook obsahuje dva nouzové/ochranné systémy přes Telegram:
                   </p>
                   <ul className="list-disc list-inside text-xs text-[#8a8f98] space-y-1.5">
                     <li>

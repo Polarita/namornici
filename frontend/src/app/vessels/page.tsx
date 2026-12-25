@@ -321,7 +321,7 @@ export default function VesselsPage() {
         {showForm && (
           <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
             <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-2xl overflow-hidden shadow-xl animate-in fade-in zoom-in-95 duration-150">
-              <div className="bg-slate-850 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
+              <div className="bg-slate-900 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
                 <h3 className="text-lg font-bold text-slate-100">
                   {isEditing ? '📝 Upravit plavidlo' : '🚢 Nové plavidlo'}
                 </h3>

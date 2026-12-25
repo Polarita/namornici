@@ -1,6 +1,5 @@
 """Object access checks. Public voyage visibility never grants private object access."""
 from fastapi import HTTPException
-from sqlalchemy import or_
 from app.models import Logbook, Vessel, CrewMember, WatchGroup
 
 

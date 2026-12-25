@@ -1,6 +1,8 @@
 """Logbook — Smart AI Maritime Logbook Platform
 Main application entry point.
 """
+import asyncio
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -8,28 +10,54 @@ from app.config import settings
 from app.database import engine, Base, SessionLocal
 from app.services.seed_modules import seed_default_modules
 from app.services.audit_service import register_audit_listeners
-from app.api.v1 import auth, vessels, logbooks, entries, gps, ai, export, modules, dashboard, crew, weather, watches, galley, ais, geofences, cashbox, anchoring, documents
+from app.api.v1 import (
+    auth, vessels, logbooks, entries, gps, ai, export, modules,
+    dashboard, crew, weather, watches, galley, ais, geofences,
+    cashbox, anchoring, documents, tracking, media, mcp,
+)
 
-# Register SQLAlchemy audit listeners
+# Register SQLAlchemy audit listeners once
 register_audit_listeners()
 
 
-# Create tables
-Base.metadata.create_all(bind=engine)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        seed_default_modules(db)
+    finally:
+        db.close()
 
-# Seed default modules
-db = SessionLocal()
-try:
-    seed_default_modules(db)
-finally:
-    db.close()
+    tg_task = None
+    if settings.ENABLE_TELEGRAM:
+        from app.services.telegram_bot import run_telegram_bot
+        tg_task = asyncio.create_task(run_telegram_bot())
+
+    garmin_task = None
+    if settings.ENABLE_GARMIN_POLLER:
+        from app.services.tracking_service import run_garmin_poller
+        garmin_task = asyncio.create_task(run_garmin_poller())
+
+    try:
+        yield
+    finally:
+        for task in (tg_task, garmin_task):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
 
 app = FastAPI(
     title="Logbook API",
     description="Smart AI Maritime Logbook Platform",
-    version="1.0.0",
+    version=settings.APP_VERSION,
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # CORS
@@ -40,9 +68,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Create tables
-Base.metadata.create_all(bind=engine)
 
 # API routes
 api_prefix = "/api/v1"
@@ -67,18 +92,12 @@ app.include_router(geofences.router, prefix=f"{api_prefix}/geofences", tags=["ge
 app.include_router(cashbox.router, prefix=f"{api_prefix}/cashbox", tags=["cashbox"])
 app.include_router(anchoring.router, prefix=f"{api_prefix}/anchoring", tags=["anchoring"])
 app.include_router(documents.router, prefix=f"{api_prefix}/documents", tags=["documents"])
+app.include_router(tracking.router, prefix=f"{api_prefix}/tracking", tags=["tracking"])
+app.include_router(media.router, prefix=f"{api_prefix}/media", tags=["media"])
+app.include_router(mcp.router, prefix=f"{api_prefix}/mcp", tags=["mcp"])
 
 
 @app.get("/healthz")
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy", "version": "1.0.0"}
-
-
-import asyncio
-from app.services.telegram_bot import run_telegram_bot
-
-@app.on_event("startup")
-async def startup_event():
-    if settings.ENABLE_TELEGRAM:
-        asyncio.create_task(run_telegram_bot())
+    return {"status": "healthy", "version": settings.APP_VERSION}

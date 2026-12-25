@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import { vesselsApi, cashboxApi } from '@/lib/api';
 
@@ -30,7 +31,6 @@ export default function CashboxPage() {
   const [mounted, setMounted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
 
-  // Expense Form State
   const [payerName, setPayerName] = useState<string>('Kapitán');
   const [category, setCategory] = useState<string>('proviant');
   const [amount, setAmount] = useState<string>('');
@@ -44,7 +44,11 @@ export default function CashboxPage() {
   }, []);
 
   useEffect(() => {
-    if (!mounted || !token) return;
+    if (!mounted) return;
+    if (!token) {
+      setLoading(false);
+      return;
+    }
     vesselsApi.list(token)
       .then((data: any) => {
         const list = data as Vessel[];
@@ -55,8 +59,7 @@ export default function CashboxPage() {
           setLoading(false);
         }
       })
-      .catch((err) => {
-        console.error('Failed to load vessels:', err);
+      .catch(() => {
         setError('Nepodařilo se načíst lodě.');
         setLoading(false);
       });
@@ -69,16 +72,15 @@ export default function CashboxPage() {
     try {
       const data: any = await cashboxApi.listExpenses(vesselId, token);
       setExpenses(data as Expense[]);
-    } catch (err) {
-      console.error('Failed to fetch expenses:', err);
-      setError('Nepodařilo se načíst položky pokladny.');
+    } catch (err: any) {
+      setError(err?.message || 'Nepodařilo se načíst položky pokladny.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (selectedVesselId) {
+    if (selectedVesselId && token) {
       fetchExpenses(selectedVesselId);
     }
   }, [selectedVesselId, mounted, token]);
@@ -86,22 +88,27 @@ export default function CashboxPage() {
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token || !selectedVesselId || !amount || !description) return;
+    const numAmount = parseFloat(amount);
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      setError('Částka musí být kladné číslo.');
+      return;
+    }
     setSubmitting(true);
+    setError(null);
     try {
       await cashboxApi.createExpense({
         vessel_id: selectedVesselId,
         payer_name: payerName,
         category,
-        amount: parseFloat(amount),
+        amount: numAmount,
         currency,
         description,
       }, token);
-
       setDescription('');
       setAmount('');
       await fetchExpenses(selectedVesselId);
-    } catch (err) {
-      alert('Chyba při zapisování výdaje.');
+    } catch (err: any) {
+      setError(err?.message || 'Chyba při zapisování výdaje.');
     } finally {
       setSubmitting(false);
     }
@@ -110,14 +117,21 @@ export default function CashboxPage() {
   const handleDeleteExpense = async (id: string) => {
     if (!token || !confirm('Opravdu odstranit tento výdaj?')) return;
     try {
+      setError(null);
       await cashboxApi.deleteExpense(id, token);
       await fetchExpenses(selectedVesselId);
-    } catch (err) {
-      alert('Chyba při mazání výdaje.');
+    } catch (err: any) {
+      setError(err?.message || 'Chyba při mazání výdaje.');
     }
   };
 
-  const totalAmount = expenses.reduce((sum, item) => sum + item.amount, 0);
+  // Group totals strictly per currency so mixed currencies are never summed together
+  const totalsByCurrency = expenses.reduce<Record<string, number>>((acc, item) => {
+    const cur = item.currency || 'EUR';
+    acc[cur] = (acc[cur] || 0) + item.amount;
+    return acc;
+  }, {});
+  const currencyEntries = Object.entries(totalsByCurrency);
 
   const getCategoryBadge = (cat: string) => {
     switch (cat) {
@@ -130,6 +144,20 @@ export default function CashboxPage() {
   };
 
   if (!mounted) return <div className="min-h-screen bg-slate-900" />;
+
+  if (!token) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+        <Navbar />
+        <main className="flex-1 flex flex-col items-center justify-center p-6 gap-4 text-center">
+          <p className="text-slate-300">Pro zobrazení lodní pokladny se musíte přihlásit.</p>
+          <Link href="/login" className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-semibold transition">
+            Přihlásit se
+          </Link>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -164,20 +192,35 @@ export default function CashboxPage() {
           )}
         </div>
 
+        {error && (
+          <div role="alert" className="p-4 bg-red-950/60 border border-red-800 rounded-xl text-red-200 text-sm">
+            {error}
+          </div>
+        )}
+
         {loading ? (
           <div className="flex justify-center items-center py-20">
             <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-emerald-500"></div>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Expenses List & Stats */}
             <div className="lg:col-span-2 space-y-6">
-              <div className="bg-slate-900/80 rounded-2xl p-6 border border-slate-800 shadow-xl flex items-center justify-between">
+              <div className="bg-slate-900/80 rounded-2xl p-6 border border-slate-800 shadow-xl flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Celkové Výdaje Plavby</span>
-                  <div className="text-3xl font-extrabold text-emerald-400 mt-1">
-                    {totalAmount.toFixed(2)} <span className="text-lg font-normal text-slate-400">EUR</span>
-                  </div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Celkové Výdaje Plavby (podle měny)</span>
+                  {currencyEntries.length === 0 ? (
+                    <div className="text-3xl font-extrabold text-emerald-400 mt-1">
+                      0.00 <span className="text-lg font-normal text-slate-400">EUR</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 mt-1">
+                      {currencyEntries.map(([cur, total]) => (
+                        <div key={cur} className="text-3xl font-extrabold text-emerald-400">
+                          {total.toFixed(2)} <span className="text-lg font-normal text-slate-400">{cur}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="text-right text-xs text-slate-400">
                   Počet transakcí: <span className="font-bold text-white">{expenses.length}</span>
@@ -198,17 +241,17 @@ export default function CashboxPage() {
                         key={exp.id}
                         className="bg-slate-950 p-4 rounded-xl border border-slate-800 flex items-center justify-between gap-4 hover:border-slate-700 transition-all"
                       >
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
                             {getCategoryBadge(exp.category)}
                             <span className="font-semibold text-white text-sm">{exp.description}</span>
                           </div>
                           <div className="text-xs text-slate-400">
-                            Zaplatil: <span className="text-slate-200 font-medium">{exp.payer_name}</span> • {new Date(exp.date).toLocaleDateString()}
+                            Zaplatil: <span className="text-slate-200 font-medium">{exp.payer_name}</span> • {new Date(exp.date).toLocaleDateString('cs-CZ')}
                           </div>
                         </div>
 
-                        <div className="flex items-center space-x-3">
+                        <div className="flex items-center space-x-3 shrink-0">
                           <div className="text-right font-extrabold text-emerald-400 text-lg">
                             {exp.amount.toFixed(2)} <span className="text-xs text-slate-400 font-normal">{exp.currency}</span>
                           </div>
@@ -227,7 +270,6 @@ export default function CashboxPage() {
               </div>
             </div>
 
-            {/* Add Expense Form */}
             <div className="bg-slate-900/80 rounded-2xl p-6 border border-slate-800 shadow-xl space-y-4">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <span>➕</span> Přidat Výdaj
@@ -252,6 +294,7 @@ export default function CashboxPage() {
                     <input
                       type="number"
                       step="0.01"
+                      min="0.01"
                       required
                       placeholder="0.00"
                       value={amount}
@@ -269,7 +312,6 @@ export default function CashboxPage() {
                       <option value="EUR">EUR (€)</option>
                       <option value="CZK">CZK (Kč)</option>
                       <option value="USD">USD ($)</option>
-                      <option value="HRK">HRK</option>
                     </select>
                   </div>
                 </div>
@@ -301,8 +343,8 @@ export default function CashboxPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
+                  disabled={submitting || !selectedVesselId}
+                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
                 >
                   <span>💰</span> Zapsat Výdaj
                 </button>

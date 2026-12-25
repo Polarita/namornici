@@ -64,7 +64,7 @@ export function knotsToMs(knots: number): number {
 }
 
 export function msToBeaufort(ms: number): number {
-  if (ms < 0.5) return 0;
+  if (ms < 0.3) return 0;
   if (ms < 1.6) return 1;
   if (ms < 3.4) return 2;
   if (ms < 5.5) return 3;
@@ -83,4 +83,13 @@ export function formatWindSpeed(knots: number): string {
   const ms = knotsToMs(knots);
   const bft = msToBeaufort(ms);
   return `${knots.toFixed(1)} kn (${ms.toFixed(1)} m/s, ${bft} Bft)`;
+}
+
+export function formatCoords(lat?: number | null, lon?: number | null, decimals = 4): string {
+  if (lat === null || lat === undefined || lon === null || lon === undefined || Number.isNaN(lat) || Number.isNaN(lon)) {
+    return '—';
+  }
+  const latHemi = lat >= 0 ? 'N' : 'S';
+  const lonHemi = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(decimals)}°${latHemi}, ${Math.abs(lon).toFixed(decimals)}°${lonHemi}`;
 }

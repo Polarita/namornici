@@ -1,10 +1,20 @@
 """Automated Watch & Galley Duty Scheduler for Logbook Voyages."""
-from datetime import datetime, timedelta, time
-from typing import List, Dict, Any, Optional, Set
+import math
+from datetime import datetime, timedelta, time, timezone
+from typing import List, Dict, Any, Set
 from sqlalchemy.orm import Session
-from sqlalchemy import select, delete
+from sqlalchemy import delete, select
 
-from app.models import Logbook, Vessel, CrewMember, WatchGroup, WatchSchedule, GalleyDuty
+from app.models import Logbook, CrewMember, WatchGroup, WatchSchedule, GalleyDuty
+
+MAX_SPAN_DAYS = 365
+MAX_WATCH_SLOTS = 5000
+
+
+def _to_naive_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def auto_generate_schedules(
@@ -18,13 +28,28 @@ def auto_generate_schedules(
     watch_start_minute: int = 0,
     clear_existing: bool = True,
 ) -> Dict[str, Any]:
-    """
-    Automatically calculates and creates Watch Schedules and Galley Duties
-    for the entire voyage duration, with fair rotation among crew members.
-    Enforces STCW fatigue management: crew on Galley Duty on a given day are
-    excluded from Navigation Watch on that day.
-    Creates a clean, fixed set of Watch Groups for the vessel.
-    """
+    """Calculate and create fair Watch Schedules and Galley Duties for a voyage."""
+    if not started_at or not ended_at:
+        raise ValueError("started_at and ended_at are required")
+
+    started_at = _to_naive_utc(started_at)
+    ended_at = _to_naive_utc(ended_at)
+
+    if ended_at <= started_at:
+        raise ValueError("ended_at must be after started_at")
+    if (ended_at - started_at).days > MAX_SPAN_DAYS:
+        raise ValueError(f"Voyage duration cannot exceed {MAX_SPAN_DAYS} days")
+    if not math.isfinite(watch_duration_hours) or not (0.25 <= watch_duration_hours <= 24.0):
+        raise ValueError("watch_duration_hours must be between 0.25 and 24")
+    if not (1 <= persons_per_watch <= 50):
+        raise ValueError("persons_per_watch must be between 1 and 50")
+    if not (0 <= watch_start_hour <= 23 and 0 <= watch_start_minute <= 59):
+        raise ValueError("watch_start_hour/minute out of range")
+
+    total_hours = (ended_at - started_at).total_seconds() / 3600.0
+    if total_hours / watch_duration_hours > MAX_WATCH_SLOTS:
+        raise ValueError(f"Too many watch slots requested (max {MAX_WATCH_SLOTS})")
+
     logbook = db.query(Logbook).filter(Logbook.id == str(logbook_id)).first()
     if not logbook:
         raise ValueError("Logbook not found")
@@ -33,69 +58,63 @@ def auto_generate_schedules(
     if not vessel_id:
         raise ValueError("Logbook has no authorized vessel")
 
-    # Ensure timezone naive datetimes for SQLite comparison
-    if started_at and started_at.tzinfo is not None:
-        started_at = started_at.replace(tzinfo=None)
-    if ended_at and ended_at.tzinfo is not None:
-        ended_at = ended_at.replace(tzinfo=None)
-
-    # Update logbook started_at and ended_at
     logbook.started_at = started_at
     logbook.ended_at = ended_at
 
-    # Fetch crew members
     crew_list = db.query(CrewMember).filter(CrewMember.vessel_id == str(vessel_id)).all()
-
-    # Filter eligible crew
     watch_crew = [c for c in crew_list if c.include_in_watches is not False]
     galley_crew = [c for c in crew_list if c.include_in_galley is not False]
 
     if clear_existing:
-        # Clear existing schedules and watch groups for this logbook & vessel
         db.execute(delete(WatchSchedule).where(WatchSchedule.logbook_id == str(logbook_id)))
         db.execute(delete(GalleyDuty).where(GalleyDuty.logbook_id == str(logbook_id)))
-        db.execute(delete(WatchGroup).where(WatchGroup.vessel_id == str(vessel_id)))
+        db.flush()
+
+        # Only delete WatchGroups that are NOT referenced by any other logbook's schedule
+        referenced_group_ids = set(
+            db.execute(
+                select(WatchSchedule.watch_group_id).where(WatchSchedule.logbook_id != str(logbook_id))
+            ).scalars().all()
+        )
+        vessel_groups = db.query(WatchGroup).filter(WatchGroup.vessel_id == str(vessel_id)).all()
+        for wg in vessel_groups:
+            if wg.id not in referenced_group_ids:
+                wg.members = []
+                db.delete(wg)
         db.flush()
 
     created_groups_count = 0
     created_watches_count = 0
     created_galley_count = 0
 
-    # ── 1. GENERATE GALLEY DUTIES FIRST (24h MIDNIGHT TO MIDNIGHT) ────────
+    # ── 1. GALLEY DUTIES (24h rotation, roles swap fairly even for even crew sizes) ──
     galley_busy_by_date: Dict[Any, Set[str]] = {}
-
     if galley_crew:
         current_date = started_at.date()
         end_date = ended_at.date()
-
         cook_idx = 0
         n_crew = len(galley_crew)
 
         while current_date <= end_date:
             duty_datetime = datetime.combine(current_date, time(0, 0, 0))
-
             cook = galley_crew[cook_idx % n_crew]
-            # Helper/Cleaner is next person in rotation
-            cleaner_idx = (cook_idx + 1) % n_crew if n_crew > 1 else cook_idx
+            cleaner_idx = (cook_idx + 1) % n_crew if n_crew > 1 else 0
             cleaner = galley_crew[cleaner_idx]
 
-            duty = GalleyDuty(
+            db.add(GalleyDuty(
                 logbook_id=str(logbook_id),
                 date=duty_datetime,
                 cook_id=str(cook.id),
                 cleaner_id=str(cleaner.id),
-                notes="Automatická služba v kuchyni (24h od 00:00 do 24:00)"
-            )
-            db.add(duty)
+                notes="Automatická služba v kuchyni (24h od 00:00 do 24:00)",
+            ))
             created_galley_count += 1
-
-            # Mark cook & cleaner as busy for watch exclusion on current_date
             galley_busy_by_date[current_date] = {str(cook.id), str(cleaner.id)}
 
             current_date += timedelta(days=1)
-            cook_idx += 2
+            cook_idx += 1
 
-    # ── 2. CREATE FIXED CLEAN WATCH GROUPS FOR VESSEL ─────────────────────
+    # ── 2. WATCH GROUPS ───────────────────────────────────────────────────────────────
     if watch_crew:
         def get_member_name_str(m: CrewMember) -> str:
             parts = []
@@ -117,13 +136,13 @@ def auto_generate_schedules(
             else:
                 groups_members.append(chunk)
 
-        group_names = ["Hlídka Alfa", "Hlídka Beta", "Hlídka Gama", "Hlídka Delta", "Hlídka Éta"]
+        group_names = ["Hlídka Alfa", "Hlídka Beta", "Hlídka Gama", "Hlídka Delta", "Hlídka Epsilon"]
         db_watch_groups: List[WatchGroup] = []
 
         for idx, members in enumerate(groups_members):
             base_n = group_names[idx] if idx < len(group_names) else f"Hlídka {idx + 1}"
             member_names = [get_member_name_str(m) for m in members]
-            full_wg_name = f"{base_n} ({', '.join(member_names)})"
+            full_wg_name = f"{base_n} ({', '.join(member_names)})"[:100]
 
             wg = WatchGroup(vessel_id=str(vessel_id), name=full_wg_name)
             wg.members = members
@@ -132,28 +151,21 @@ def auto_generate_schedules(
             created_groups_count += 1
             db_watch_groups.append(wg)
 
-        # ── 3. ASSIGN WATCH SCHEDULES ─────────────────────────────────────
+        # ── 3. WATCH SCHEDULES (exclude galley crew for start AND end day) ────────────
         day1_watch_start = datetime.combine(
             started_at.date(),
-            time(hour=watch_start_hour, minute=watch_start_minute)
+            time(hour=watch_start_hour, minute=watch_start_minute),
         )
-        if day1_watch_start < started_at:
-            current_watch_time = started_at
-        else:
-            current_watch_time = day1_watch_start
-
+        current_watch_time = started_at if day1_watch_start < started_at else day1_watch_start
         step_delta = timedelta(hours=watch_duration_hours)
         watch_slot_counter: Dict[Any, int] = {}
 
         while current_watch_time < ended_at:
-            watch_end = current_watch_time + step_delta
-            if watch_end > ended_at:
-                watch_end = ended_at
+            watch_end = min(current_watch_time + step_delta, ended_at)
+            watch_start_date = current_watch_time.date()
+            watch_end_date = (watch_end - timedelta(seconds=1)).date()
+            busy_set = galley_busy_by_date.get(watch_start_date, set()) | galley_busy_by_date.get(watch_end_date, set())
 
-            watch_date = current_watch_time.date()
-            busy_set = galley_busy_by_date.get(watch_date, set())
-
-            # Filter watch groups whose members do NOT have Galley Duty on watch_date
             available_groups = [
                 g for g in db_watch_groups
                 if not any(str(m.id) in busy_set for m in g.members)
@@ -161,23 +173,21 @@ def auto_generate_schedules(
             if not available_groups:
                 available_groups = db_watch_groups
 
-            counter = watch_slot_counter.get(watch_date, 0)
+            counter = watch_slot_counter.get(watch_start_date, 0)
             assigned_group = available_groups[counter % len(available_groups)]
-            watch_slot_counter[watch_date] = counter + 1
+            watch_slot_counter[watch_start_date] = counter + 1
 
-            sched = WatchSchedule(
+            db.add(WatchSchedule(
                 logbook_id=str(logbook_id),
                 watch_group_id=assigned_group.id,
                 start_time=current_watch_time,
                 end_time=watch_end,
-                notes=f"Automatická hlídka ({watch_duration_hours:g}h)"
-            )
-            db.add(sched)
+                notes=f"Automatická hlídka ({watch_duration_hours:g}h)",
+            ))
             created_watches_count += 1
-
             current_watch_time = watch_end
 
-    db.commit()
+    db.flush()
 
     return {
         "status": "success",

@@ -15,63 +15,84 @@ interface FetchOptions {
   idempotencyKey?: string;
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (refreshInFlight) return refreshInFlight;
+  const refreshToken = localStorage.getItem('refresh_token');
+  if (!refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!refreshRes.ok) return null;
+      const newTokens = await refreshRes.json();
+      if (!newTokens?.access_token) return null;
+      localStorage.setItem('token', newTokens.access_token);
+      if (newTokens.refresh_token) {
+        localStorage.setItem('refresh_token', newTokens.refresh_token);
+      }
+      return newTokens.access_token as string;
+    } catch (err) {
+      console.error('Token refresh failed:', err);
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+function clearAuthAndRedirect() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('token');
+  localStorage.removeItem('refresh_token');
+  if (window.location.pathname !== appPath('/login')) {
+    window.location.href = appPath('/login');
+  }
+}
+
+async function fetchWithAuth(path: string, init: RequestInit, token?: string, skipRefresh = false): Promise<Response> {
+  const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') || undefined : undefined);
+  const headers = new Headers(init.headers || {});
+  if (authToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${authToken}`);
+  }
+  let res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (res.status === 401 && !skipRefresh && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) {
+    const renewed = await refreshAccessToken();
+    if (renewed) {
+      headers.set('Authorization', `Bearer ${renewed}`);
+      res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    }
+    if (res.status === 401) {
+      clearAuthAndRedirect();
+    }
+  }
+  return res;
+}
+
 async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Promise<T> {
   const { method = 'GET', body } = options;
-  let authToken = options.token || (typeof window !== 'undefined' ? localStorage.getItem('token') || undefined : undefined);
-
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-  if (authToken) {
-    headers['Authorization'] = `Bearer ${authToken}`;
-  }
 
-  let res = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-
-  if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/refresh')) {
-    // Attempt automatic token refresh
-    const refreshToken = typeof window !== 'undefined' ? localStorage.getItem('refresh_token') : null;
-    if (refreshToken) {
-      try {
-        const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (refreshRes.ok) {
-          const newTokens = await refreshRes.json();
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('token', newTokens.access_token);
-            localStorage.setItem('refresh_token', newTokens.refresh_token);
-          }
-          // Retry original request with new token
-          headers['Authorization'] = `Bearer ${newTokens.access_token}`;
-          res = await fetch(`${API_BASE}${path}`, {
-            method,
-            headers,
-            body: body ? JSON.stringify(body) : undefined,
-          });
-        }
-      } catch (err) {
-        console.error('Token refresh failed:', err);
-      }
-    }
-
-    if (res.status === 401) {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('token');
-        localStorage.removeItem('refresh_token');
-        if (window.location.pathname !== appPath('/login')) {
-          window.location.href = appPath('/login');
-        }
-      }
-    }
-  }
+  const res = await fetchWithAuth(
+    path,
+    {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    },
+    options.token,
+  );
 
   if (!res.ok) {
     const text = await res.text();
@@ -175,20 +196,125 @@ export const gpsApi = {
     apiFetch(`/gps/${pointId}`, { method: 'DELETE', token }),
 };
 
-// AI API
+// AI & Automation API
+export interface VesselAutomationState {
+  vessel_id: string;
+  state: 'UNKNOWN' | 'MOORED' | 'ANCHORED' | 'UNDERWAY_SAIL' | 'UNDERWAY_MOTOR' | string;
+  state_since: string | null;
+  auto_log_enabled: boolean;
+  hourly_interval_min: number;
+  evening_chronicle_enabled: boolean;
+  morning_briefing_enabled: boolean;
+  last_auto_entry_at: string | null;
+  last_chronicle_date: string | null;
+  last_briefing_date: string | null;
+  last_briefing_text: string | null;
+  last_briefing_at: string | null;
+}
+
 export const aiApi = {
   generate: (data: Record<string, unknown>, token: string) =>
     apiFetch('/ai/generate-entry', { method: 'POST', body: data, token }),
+
+  voiceToLog: async (audioBlob: Blob, filename: string, token?: string): Promise<{ text: string; suggested_category?: string }> => {
+    const fd = new FormData();
+    fd.append('file', audioBlob, filename);
+    const res = await fetchWithAuth('/ai/voice-to-log', { method: 'POST', body: fd }, token);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      throw new ApiError(err.detail || 'Přepis hlasu selhal', res.status);
+    }
+    return res.json();
+  },
+
+  getAutomation: (vesselId: string, token: string) =>
+    apiFetch<VesselAutomationState>(`/ai/vessel/${vesselId}/automation`, { token }),
+
+  updateAutomation: (
+    vesselId: string,
+    data: Partial<Pick<VesselAutomationState, 'auto_log_enabled' | 'hourly_interval_min' | 'evening_chronicle_enabled' | 'morning_briefing_enabled'>>,
+    token: string,
+  ) => apiFetch<VesselAutomationState>(`/ai/vessel/${vesselId}/automation`, { method: 'PUT', body: data, token }),
+
+  generateBriefing: (vesselId: string, token: string, language = 'cs') =>
+    apiFetch<{ briefing: string; ai_powered: boolean; generated_at: string; comfort_index?: any; pressure_trend?: any; marine?: any }>(
+      `/ai/vessel/${vesselId}/briefing?language=${encodeURIComponent(language)}`,
+      { method: 'POST', token },
+    ),
+
+  generateChronicle: (
+    logbookId: string,
+    data: { date?: string; save_as_entry?: boolean; language?: string },
+    token: string,
+  ) =>
+    apiFetch<{ text: string; stats: Record<string, any>; entry_id: string | null; ai_powered: boolean }>(
+      `/ai/logbook/${logbookId}/chronicle`,
+      { method: 'POST', body: data, token },
+    ),
 };
 
-// Export API
+// Media / EXIF Photo Pinning API
+export interface MediaItem {
+  id: string;
+  entry_id: string;
+  logbook_id: string | null;
+  type: string | null;
+  url: string;
+  thumbnail_url: string | null;
+  file_size: number | null;
+  gps_latitude: number | null;
+  gps_longitude: number | null;
+  caption: string | null;
+  taken_at: string | null;
+  camera: string | null;
+  created_at: string | null;
+}
+
+export const mediaApi = {
+  list: (logbookId: string, token: string) =>
+    apiFetch<MediaItem[]>(`/media/logbook/${logbookId}`, { token }),
+
+  upload: async (formData: FormData, token?: string): Promise<MediaItem> => {
+    const res = await fetchWithAuth('/media/upload', { method: 'POST', body: formData }, token);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      throw new ApiError(err.detail || 'Nahrání fotografie selhalo', res.status);
+    }
+    return res.json();
+  },
+
+  delete: (mediaId: string, token: string) =>
+    apiFetch<{ status: string }>(`/media/${mediaId}`, { method: 'DELETE', token }),
+
+  fetchBlobUrl: async (apiPath: string, token?: string): Promise<string> => {
+    const rel = apiPath.startsWith('/api/v1') ? apiPath.slice('/api/v1'.length) : apiPath;
+    const res = await fetchWithAuth(rel, { method: 'GET' }, token);
+    if (!res.ok) {
+      throw new ApiError(`Nelze načíst obrázek (HTTP ${res.status})`, res.status);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+};
+
+// Export API (authenticated Bearer download; never leaks JWT in query string)
 export const exportApi = {
-  pdf: (logbookId: string, token: string) =>
-    `${API_BASE}/export/pdf/${logbookId}?token=${token}`,
-  gpx: (logbookId: string, token: string) =>
-    `${API_BASE}/export/gpx/${logbookId}?token=${token}`,
-  csv: (logbookId: string, token: string) =>
-    `${API_BASE}/export/csv/${logbookId}?token=${token}`,
+  download: async (format: 'pdf' | 'gpx' | 'csv', logbookId: string, token?: string): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetchWithAuth(`/export/${format}/${logbookId}`, { method: 'GET' }, token);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let detail = `Export selhal (HTTP ${res.status})`;
+      try {
+        const parsed = text ? JSON.parse(text) : null;
+        if (parsed?.detail) detail = String(parsed.detail);
+      } catch {}
+      throw new ApiError(detail, res.status);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match ? match[1] : `${format === 'gpx' ? 'track' : 'logbook'}_${logbookId}.${format}`;
+    return { blob: await res.blob(), filename };
+  },
 };
 
 // Dashboard API
@@ -337,18 +463,11 @@ export const documentsApi = {
       created_at?: string;
     }>>(`/documents/list/${logbookId}`, { token }),
 
-  uploadFile: async (formData: FormData, token: string) => {
-    const activeToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') || '' : '');
-    const res = await fetch(`${API_BASE}/documents/upload`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${activeToken}`,
-      },
-      body: formData,
-    });
+  uploadFile: async (formData: FormData, token?: string) => {
+    const res = await fetchWithAuth('/documents/upload', { method: 'POST', body: formData }, token);
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
-      throw new Error(err.detail || 'Upload failed');
+      throw new ApiError(err.detail || 'Upload failed', res.status);
     }
     return res.json();
   },
@@ -364,4 +483,207 @@ export const documentsApi = {
 
   deleteDoc: (docId: string, token: string) =>
     apiFetch(`/documents/${docId}`, { method: 'DELETE', token }),
+};
+
+
+// Live Tracking & SSE API
+export interface VesselTrackerConfig {
+  vessel_id: string;
+  has_token: boolean;
+  token_prefix: string | null;
+  is_enabled: boolean;
+  garmin_kml_url: string | null;
+  has_garmin_password: boolean;
+  garmin_poll_interval_sec: number;
+  last_garmin_poll_at: string | null;
+  last_garmin_status: string | null;
+  last_point_at: string | null;
+  last_source: string | null;
+  owntracks_url: string;
+  osmand_url: string;
+  signalk_url?: string;
+}
+
+export interface TrackingStreamPoint {
+  id: number;
+  vessel_id: string;
+  timestamp: string;
+  latitude: number;
+  longitude: number;
+  speed: number | null;
+  course: number | null;
+  altitude?: number | null;
+  source?: string | null;
+}
+
+export type StreamConnectionState = 'connecting' | 'live' | 'reconnecting' | 'error';
+
+export const trackingApi = {
+  getConfig: (vesselId: string, token: string) =>
+    apiFetch<VesselTrackerConfig>(`/tracking/vessel/${vesselId}/config`, { token }),
+
+  updateConfig: (
+    vesselId: string,
+    data: {
+      is_enabled?: boolean;
+      garmin_kml_url?: string;
+      garmin_password?: string;
+      clear_garmin_password?: boolean;
+      garmin_poll_interval_sec?: number;
+    },
+    token: string,
+  ) =>
+    apiFetch<VesselTrackerConfig>(`/tracking/vessel/${vesselId}/config`, {
+      method: 'PUT',
+      body: data,
+      token,
+    }),
+
+  rotateToken: (vesselId: string, token: string) =>
+    apiFetch<{ token: string; token_prefix: string; config: VesselTrackerConfig }>(
+      `/tracking/vessel/${vesselId}/token/rotate`,
+      { method: 'POST', token },
+    ),
+
+  revokeToken: (vesselId: string, token: string) =>
+    apiFetch<{ status: string }>(`/tracking/vessel/${vesselId}/token`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  getTelemetry: (vesselId: string, token: string) =>
+    apiFetch<{
+      vessel_id: string;
+      timestamp: string;
+      wind_speed_kn: number | null;
+      wind_dir_deg: number | null;
+      depth_m: number | null;
+      pressure_hpa: number | null;
+      temperature_c: number | null;
+      engine_hours: number | null;
+      fuel_pct: number | null;
+      battery_v: number | null;
+      source: string | null;
+    }>(`/tracking/vessel/${vesselId}/telemetry`, { token }),
+
+  syncGarmin: (vesselId: string, token: string) =>
+    apiFetch<{ status: string; parsed: number; created: number; message: string }>(
+      `/tracking/vessel/${vesselId}/garmin/sync`,
+      { method: 'POST', token },
+    ),
+
+  /**
+   * Subscribe to authenticated vessel GPS SSE stream using fetch+ReadableStream
+   * so the JWT stays in Authorization header (never in URL).
+   */
+  subscribeVesselStream: (
+    vesselId: string,
+    handlers: {
+      onPoint: (point: TrackingStreamPoint) => void;
+      onStateChange?: (state: StreamConnectionState) => void;
+    },
+    token?: string,
+  ): (() => void) => {
+    let closed = false;
+    let attempt = 0;
+    let abortCtrl: AbortController | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      attempt += 1;
+      const delay = Math.min(15000, 2000 * Math.pow(2, Math.min(attempt - 1, 3)));
+      handlers.onStateChange?.('reconnecting');
+      retryTimer = setTimeout(() => {
+        void connect();
+      }, delay);
+    };
+
+    const parseFrame = (rawFrame: string) => {
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of rawFrame.split('\n')) {
+        if (!line || line.startsWith(':')) continue;
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const dataStr = dataLines.join('\n');
+      if (eventName === 'gps_point') {
+        try {
+          const parsed = JSON.parse(dataStr) as TrackingStreamPoint;
+          if (typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number') {
+            handlers.onPoint(parsed);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      }
+    };
+
+    const connect = async () => {
+      if (closed) return;
+      abortCtrl = new AbortController();
+      handlers.onStateChange?.(attempt === 0 ? 'connecting' : 'reconnecting');
+
+      try {
+        const res = await fetchWithAuth(
+          `/tracking/stream/vessel/${vesselId}`,
+          {
+            method: 'GET',
+            headers: { Accept: 'text/event-stream' },
+            signal: abortCtrl.signal,
+          },
+          token,
+        );
+
+        if (closed) return;
+        if (!res.ok || !res.body) {
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            handlers.onStateChange?.('error');
+            return;
+          }
+          scheduleReconnect();
+          return;
+        }
+
+        attempt = 0;
+        handlers.onStateChange?.('live');
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!closed) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx !== -1) {
+            const frame = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            parseFrame(frame);
+            sepIdx = buffer.indexOf('\n\n');
+          }
+        }
+        if (!closed) {
+          scheduleReconnect();
+        }
+      } catch (err: any) {
+        if (closed || err?.name === 'AbortError') return;
+        scheduleReconnect();
+      }
+    };
+
+    void connect();
+
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      abortCtrl?.abort();
+    };
+  },
 };

@@ -17,7 +17,7 @@ interface DashboardStats {
 
 const RANDOM_VOYAGES = [
   {
-    vessel: "Sailing Yacht 'Čáslav'",
+    vessel: "Sailing Yacht 'Sophia'",
     speed: formatVesselSpeed(6.8),
     weather: `🌤️ NW ${formatWindSpeed(12)}`,
     date: "17. července 2026",
@@ -117,7 +117,7 @@ export default function DashboardPage() {
   const [publicLogbooks, setPublicLogbooks] = useState<any[]>([]);
 
   // Interactive mock UI state
-  const [mockVesselName, setMockVesselName] = useState("Sailing Yacht 'Čáslav'");
+  const [mockVesselName, setMockVesselName] = useState("Sailing Yacht 'Sophia'");
   const [mockSpeed, setMockSpeed] = useState("6.8 kn");
   const [mockWeather, setMockWeather] = useState("🌤️ NW 12 uzlů");
   const [mockDate, setMockDate] = useState("17. července 2026");
@@ -163,6 +163,7 @@ export default function DashboardPage() {
 
   // Hook to load actual or random mock voyage data
   useEffect(() => {
+    if (token) return;
     if (publicLogbooks.length > 0) {
       // Pick the first public logbook
       const actualLog = publicLogbooks[0];
@@ -174,7 +175,7 @@ export default function DashboardPage() {
         .then((data) => {
           if (data && data.length > 0) {
             const mapped = data.slice(-2).map((e: any) => ({
-              time: new Date(e.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) + " UTC",
+              time: new Date(e.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }),
               category: e.category || "Zápis",
               notes: e.notes || "Bez popisku.",
               locked: e.is_locked
@@ -205,7 +206,7 @@ export default function DashboardPage() {
       setMockHash(selected.hash);
       setMockEntries(selected.entries);
     }
-  }, [publicLogbooks]);
+  }, [publicLogbooks, token]);
 
   // ─── HYDRATION/LOADING STATE ───
   if (!mounted) {
@@ -218,22 +219,7 @@ export default function DashboardPage() {
   if (!token) {
     return (
       <div className="min-h-screen bg-[#08090a] text-[#f7f8f8] relative overflow-hidden font-sans selection:bg-[#5e6ad2]/30 selection:text-white">
-        {/* Google Fonts Link styled with Inter & JetBrains Mono */}
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;510;590;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-        
-        {/* Style injection for global geometric font features */}
-        <style dangerouslySetInnerHTML={{ __html: `
-          body {
-            font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            font-feature-settings: 'cv01', 'ss03';
-            background-color: #08090a;
-          }
-          .font-mono-custom {
-            font-family: 'JetBrains Mono', monospace;
-          }
-        `}} />
-
-        {/* Luminous Background Orbs */}
+{/* Luminous Background Orbs */}
         <div className="absolute top-[-20%] left-[-10%] w-[60vw] h-[60vw] rounded-full bg-[#5e6ad2]/5 blur-[120px] pointer-events-none" />
         <div className="absolute bottom-[-10%] right-[-10%] w-[50vw] h-[50vw] rounded-full bg-[#7170ff]/4 blur-[140px] pointer-events-none" />
 
@@ -308,7 +294,7 @@ export default function DashboardPage() {
                 <div className="w-3 h-3 rounded-full bg-white/[0.05] border border-white/[0.05]" />
               </div>
               <div className="bg-white/[0.02] border border-white/[0.05] rounded-md px-16 py-1 text-[10px] font-mono-custom text-[#62666d]">
-                http://100.76.175.109:3001/logbook
+                https://denik.namornici.online/logbook
               </div>
               <div className="w-6" />
             </div>
@@ -452,7 +438,7 @@ export default function DashboardPage() {
 
         {/* ── Footer ── */}
         <footer className="border-t border-white/[0.05] max-w-5xl mx-auto px-6 py-8 flex flex-col md:flex-row items-center justify-between text-xs text-[#62666d]">
-          <p>albrechtice · logbook · Ubuntu 24.04 LTS</p>
+          <p>denik.namornici.online · Logbook</p>
           <p className="font-mono-custom text-[11px] mt-2 md:mt-0 text-[#8a8f98]">LOGBOOK PLATFORM v1.1.0 · MIT LICENCE</p>
         </footer>
       </div>
@@ -463,23 +449,8 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-[#08090a] text-[#f7f8f8] font-sans selection:bg-[#5e6ad2]/30 selection:text-white">
       <Navbar />
-      {/* Google Fonts Link styled with Inter & JetBrains Mono */}
-      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;510;590;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-      
-      {/* Style injection for global geometric font features */}
-      <style dangerouslySetInnerHTML={{ __html: `
-        body {
-          font-family: 'Inter', system-ui, -apple-system, sans-serif;
-          font-feature-settings: 'cv01', 'ss03';
-          background-color: #08090a;
-        }
-        .font-mono-custom {
-          font-family: 'JetBrains Mono', monospace;
-        }
-      `}} />
-
-      {/* Header */}
-      <header className="bg-[#0f1011] border-b border-white/[0.05] px-6 py-4 sticky top-0 z-50 backdrop-blur-md bg-opacity-80">
+{/* Header */}
+      <header className="bg-[#0f1011] border-b border-white/[0.05] px-6 py-4">
         <div className="flex items-center justify-between max-w-6xl mx-auto">
           <Link href="/" className="flex items-center gap-2.5 text-decoration-none group">
             <div className="w-6 h-6 bg-gradient-to-br from-[#5e6ad2] to-[#7170ff] rounded-md flex items-center justify-center text-xs font-semibold text-white shadow-md shadow-[#5e6ad2]/10 group-hover:scale-105 transition">⚓</div>
@@ -523,7 +494,7 @@ export default function DashboardPage() {
         <div className="flex items-center justify-between mb-8">
           <div>
             <h2 className="text-2xl font-medium tracking-tight text-[#f7f8f8]">Vítej na palubě</h2>
-            <p className="text-xs text-[#8a8f98] mt-1">Kompletní správa Vaší námořní flotily z Čáslavi.</p>
+            <p className="text-xs text-[#8a8f98] mt-1">Kompletní správa Vaší námořní flotily.</p>
           </div>
           <div className="flex items-center gap-3">
             <Link

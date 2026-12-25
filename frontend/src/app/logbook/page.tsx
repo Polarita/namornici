@@ -1,11 +1,12 @@
 'use client';
-import { appPath, API_BASE } from '@/lib/paths';
+import { appPath } from '@/lib/paths';
 
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { vesselsApi, logbooksApi, entriesApi } from '@/lib/api';
+import { useSearchParams } from 'next/navigation';
+import { vesselsApi, logbooksApi, entriesApi, exportApi, aiApi, VesselAutomationState } from '@/lib/api';
+import { formatCoords } from '@/lib/units';
 import Navbar from '@/components/Navbar';
 
 interface Vessel {
@@ -28,6 +29,10 @@ interface LogbookEntry {
   longitude: number | null;
   course: number | null;
   speed: number | null;
+  temperature?: number | null;
+  engine_hours?: number | null;
+  fuel_level?: number | null;
+  battery_level?: number | null;
   notes: string | null;
   ai_comment: string | null;
   category: string;
@@ -36,7 +41,6 @@ interface LogbookEntry {
 
 function LogbookContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const [vessels, setVessels] = useState<Vessel[]>([]);
   const [logbooks, setLogbooks] = useState<Logbook[]>([]);
   const [entries, setEntries] = useState<LogbookEntry[]>([]);
@@ -62,6 +66,11 @@ function LogbookContent() {
   const [logbookLoading, setLogbookLoading] = useState(false);
   const [shareModalUrl, setShareModalUrl] = useState<string | null>(null);
   const [copiedToClipboard, setCopiedToClipboard] = useState(false);
+  const [automation, setAutomation] = useState<VesselAutomationState | null>(null);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [chronicleText, setChronicleText] = useState('');
+  const [chronicleLoading, setChronicleLoading] = useState(false);
+  const [chronicleStats, setChronicleStats] = useState<Record<string, any> | null>(null);
 
   const [mounted, setMounted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -107,7 +116,7 @@ function LogbookContent() {
     }
     
     loadInitialData();
-  }, [token]);
+  }, [mounted, token]);
 
   // 2. Load Logbooks when selected vessel changes (or all logbooks including archived if empty)
   useEffect(() => {
@@ -164,6 +173,52 @@ function LogbookContent() {
 
     loadEntries();
   }, [token, selectedLogbookId]);
+
+  useEffect(() => {
+    const vId = logbooks.find((l) => l.id === selectedLogbookId)?.vessel_id || selectedVesselId;
+    if (!token || !vId) {
+      setAutomation(null);
+      return;
+    }
+    aiApi.getAutomation(vId, token)
+      .then((res) => setAutomation(res))
+      .catch(() => setAutomation(null));
+  }, [token, selectedLogbookId, selectedVesselId, logbooks]);
+
+  async function handleToggleAutoLog() {
+    if (!token || !automation) return;
+    try {
+      const updated = await aiApi.updateAutomation(
+        automation.vessel_id,
+        { auto_log_enabled: !automation.auto_log_enabled },
+        token,
+      );
+      setAutomation(updated);
+    } catch (err: any) {
+      setError(err?.message || 'Změna automatických zápisů selhala (vyžaduje oprávnění vlastníka).');
+    }
+  }
+
+  async function handleGenerateChronicle(save = false) {
+    if (!token || !selectedLogbookId) return;
+    setChronicleLoading(true);
+    setChronicleOpen(true);
+    try {
+      const res = await aiApi.generateChronicle(selectedLogbookId, { save_as_entry: save, language: 'cs' }, token);
+      setChronicleText(res.text);
+      setChronicleStats(res.stats);
+      if (save && res.entry_id) {
+        const refreshed = await entriesApi.list(selectedLogbookId, token);
+        setEntries(refreshed);
+        setChronicleOpen(false);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Generování večerní kroniky selhalo.');
+      setChronicleOpen(false);
+    } finally {
+      setChronicleLoading(false);
+    }
+  }
 
   // 3b. Offline entries synchronizer
   useEffect(() => {
@@ -235,6 +290,7 @@ function LogbookContent() {
         title: logbookTitle,
         voyage_from: voyageFrom || undefined,
         voyage_to: voyageTo || undefined,
+        started_at: new Date().toISOString(),
         is_public: isPublic,
       }, token);
 
@@ -316,19 +372,12 @@ function LogbookContent() {
     }
   }
 
-  // Download file helper for API calls with Bearer Token
-  const downloadExportFile = async (url: string, filename: string) => {
-    if (!token) return;
+  const downloadExport = async (format: 'pdf' | 'gpx' | 'csv') => {
+    if (!token || !selectedLogbookId) return;
     try {
       setLoading(true);
       setError('');
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      if (!response.ok) throw new Error('Export selhal.');
-      const blob = await response.blob();
+      const { blob, filename } = await exportApi.download(format, selectedLogbookId, token);
       const blobUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = blobUrl;
@@ -338,23 +387,15 @@ function LogbookContent() {
       a.remove();
       window.URL.revokeObjectURL(blobUrl);
     } catch (err: any) {
-      setError(err.message || 'Nepodařilo se exportovat soubor.');
+      setError(err?.message || 'Nepodařilo se exportovat soubor.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleExportPDF = () => {
-    downloadExportFile(`${API_BASE}/export/pdf/${selectedLogbookId}`, `logbook_${selectedLogbookId}.pdf`);
-  };
-
-  const handleExportGPX = () => {
-    downloadExportFile(`${API_BASE}/export/gpx/${selectedLogbookId}`, `track_${selectedLogbookId}.gpx`);
-  };
-
-  const handleExportCSV = () => {
-    downloadExportFile(`${API_BASE}/export/csv/${selectedLogbookId}`, `logbook_${selectedLogbookId}.csv`);
-  };
+  const handleExportPDF = () => downloadExport('pdf');
+  const handleExportGPX = () => downloadExport('gpx');
+  const handleExportCSV = () => downloadExport('csv');
 
   const copyToClipboard = (text: string) => {
     if (navigator.clipboard && window.isSecureContext) {
@@ -381,14 +422,14 @@ function LogbookContent() {
     textArea.remove();
   };
 
-  const getTailscaleShareUrl = (logbookId: string) => {
+  const getPublicShareUrl = (logbookId: string) => {
     if (typeof window === 'undefined') return '';
     return `${window.location.origin}${appPath(`/public/logbook/${logbookId}`)}`;
   };
 
   const handleShareLogbook = () => {
     if (typeof window === 'undefined' || !selectedLogbookId) return;
-    const shareUrl = getTailscaleShareUrl(selectedLogbookId);
+    const shareUrl = getPublicShareUrl(selectedLogbookId);
     copyToClipboard(shareUrl);
     setShareModalUrl(shareUrl);
     setCopiedToClipboard(true);
@@ -431,12 +472,7 @@ function LogbookContent() {
       {/* Header */}
       <header className="bg-slate-800 border-b border-slate-700 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
-          <Link href="/" className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-lg text-sm font-medium transition flex items-center gap-1.5">
-            🏠 Domů
-          </Link>
-          <Link href="/help" className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-lg text-sm font-medium transition flex items-center gap-1.5">
-            ⚓ Nápověda
-          </Link>
+
           <h1 className="text-xl font-semibold text-slate-100">📖 Lodní deník</h1>
         </div>
 
@@ -455,7 +491,7 @@ function LogbookContent() {
               className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none border-none text-slate-200 cursor-pointer"
             >
               <option value="" className="bg-slate-800 text-slate-100">
-                🌐 Všechna plavidla & Archiv
+                🌐 Všechna plavidla
               </option>
               {vessels.map((v) => (
                 <option key={v.id} value={v.id} className="bg-slate-800 text-slate-100">
@@ -590,7 +626,7 @@ function LogbookContent() {
                 <>
                   {logbooks.find((l) => l.status === 'active') && (
                     <div className="mb-4 p-3 bg-yellow-950/40 border border-yellow-700/60 rounded-lg text-yellow-200 text-xs leading-relaxed">
-                      ⚠️ **Upozornění:** K tomuto plavidlu již máte aktivní deník **"{logbooks.find((l) => l.status === 'active')?.title}"**. 
+                      ⚠️ <strong>Upozornění:</strong> K tomuto plavidlu již máte aktivní deník <strong>&ldquo;{logbooks.find((l) => l.status === 'active')?.title}&rdquo;</strong>. 
                       Pro správnou synchronizaci zápisů z Telegramu doporučujeme nejprve stávající deník uzavřít.
                     </div>
                   )}
@@ -678,10 +714,6 @@ function LogbookContent() {
               + Vytvořit první loď
             </button>
           </div>
-        ) : !selectedVesselId ? (
-          <div className="text-center py-12">
-            <p className="text-slate-400">Vyberte prosím loď v záhlaví.</p>
-          </div>
         ) : logbooks.length === 0 ? (
           <div className="text-center py-16 bg-slate-800 rounded-xl border border-slate-700 p-8 max-w-lg mx-auto">
             <span className="text-5xl mb-4 block">📖</span>
@@ -741,7 +773,7 @@ function LogbookContent() {
                   </button>
                   {selectedLogbook?.status === 'active' && (
                     <Link
-                      href={`/logbook/new?logbook_id=${selectedLogbookId}&vessel_id=${selectedVesselId}`}
+                      href={`/logbook/new?logbook_id=${selectedLogbookId}&vessel_id=${selectedLogbook?.vessel_id || selectedVesselId}`}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold transition text-sm text-center flex items-center justify-center gap-1.5"
                     >
                       <span>+ Nový zápis</span>
@@ -751,7 +783,7 @@ function LogbookContent() {
               </div>
 
               {/* Secondary toolbar for exports and sharing */}
-              <div className="bg-slate-800/50 border-t border-slate-750 px-5 py-3 flex flex-wrap items-center gap-2 justify-between">
+              <div className="bg-slate-800/50 border-t border-slate-700 px-5 py-3 flex flex-wrap items-center gap-2 justify-between">
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={handleExportPDF}
@@ -776,13 +808,49 @@ function LogbookContent() {
                   </button>
                 </div>
                 
-                <button
-                  onClick={handleShareLogbook}
-                  className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-400 rounded-lg text-xs font-semibold transition flex items-center gap-1.5"
-                  title="Kopírovat veřejný odkaz pro sledování plavby"
-                >
-                  <span>🔗 Sdílet odkaz plavby</span>
-                </button>
+                <div className="flex flex-wrap gap-2 items-center">
+                  {automation && (
+                    <span className="px-2.5 py-1 bg-slate-900 border border-slate-700 text-slate-300 rounded-lg text-[11px] font-mono">
+                      {automation.state === 'UNDERWAY_SAIL' ? '⛵ Plachty' :
+                       automation.state === 'UNDERWAY_MOTOR' ? '🚤 Motor' :
+                       automation.state === 'ANCHORED' ? '⚓ Kotva' :
+                       automation.state === 'MOORED' ? '🏗️ Přístav' : '🧭 Stav: ?'}
+                    </span>
+                  )}
+                  {automation && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleAutoLog()}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                        automation.auto_log_enabled
+                          ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30'
+                          : 'bg-slate-800 border-slate-600 text-slate-400 hover:bg-slate-700'
+                      }`}
+                    >
+                      🤖 Auto-zápisy: {automation.auto_log_enabled ? 'ZAP' : 'VYP'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateChronicle(false)}
+                    className="px-3 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 text-purple-300 rounded-lg text-xs font-semibold transition"
+                  >
+                    🌙 Večerní kronika
+                  </button>
+                  <Link
+                    href="/gallery"
+                    className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 rounded-lg text-xs font-semibold transition"
+                  >
+                    📸 Fotogalerie
+                  </Link>
+                  <button
+                    onClick={handleShareLogbook}
+                    className="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-400 rounded-lg text-xs font-semibold transition flex items-center gap-1.5"
+                    title="Kopírovat veřejný odkaz pro sledování plavby"
+                  >
+                    <span>🔗 Sdílet odkaz plavby</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -802,7 +870,7 @@ function LogbookContent() {
                 <p className="text-slate-400 text-lg">Žádné záznamy v deníku</p>
                 <p className="text-slate-500 text-sm mt-1 mb-6">Zatím nebyly přidány žádné záznamy o plavbě.</p>
                 <Link
-                  href={`/logbook/new?logbook_id=${selectedLogbookId}&vessel_id=${selectedVesselId}`}
+                  href={`/logbook/new?logbook_id=${selectedLogbookId}&vessel_id=${selectedLogbook?.vessel_id || selectedVesselId}`}
                   className="px-4 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 rounded-lg font-medium transition text-sm"
                 >
                   Přidat první záznam
@@ -832,11 +900,9 @@ function LogbookContent() {
                         <div>
                           <p className="text-slate-500 text-[10px] uppercase font-bold tracking-wider">Pozice</p>
                           <p className="text-sm font-semibold text-slate-200 mt-0.5">
-                            {entry.latitude !== null && entry.longitude !== null ? (
-                              `${entry.latitude.toFixed(4)}°N, ${entry.longitude.toFixed(4)}°E`
-                            ) : (
-                              'Nedostupná'
-                            )}
+                            {entry.latitude !== null && entry.longitude !== null
+                              ? formatCoords(entry.latitude, entry.longitude, 4)
+                              : 'Nedostupná'}
                           </p>
                         </div>
                         <div>
@@ -858,6 +924,26 @@ function LogbookContent() {
                           </p>
                         </div>
                       </div>
+
+                      {(entry.temperature !== null && entry.temperature !== undefined ||
+                        entry.engine_hours !== null && entry.engine_hours !== undefined ||
+                        entry.fuel_level !== null && entry.fuel_level !== undefined ||
+                        entry.battery_level !== null && entry.battery_level !== undefined) && (
+                        <div className="flex flex-wrap gap-3 text-xs text-slate-300">
+                          {entry.temperature !== null && entry.temperature !== undefined && (
+                            <span className="px-2 py-0.5 bg-slate-900/60 border border-slate-700 rounded">🌡️ {entry.temperature} °C</span>
+                          )}
+                          {entry.engine_hours !== null && entry.engine_hours !== undefined && (
+                            <span className="px-2 py-0.5 bg-slate-900/60 border border-slate-700 rounded">⚙️ {entry.engine_hours} mth</span>
+                          )}
+                          {entry.fuel_level !== null && entry.fuel_level !== undefined && (
+                            <span className="px-2 py-0.5 bg-slate-900/60 border border-slate-700 rounded">⛽ {entry.fuel_level}%</span>
+                          )}
+                          {entry.battery_level !== null && entry.battery_level !== undefined && (
+                            <span className="px-2 py-0.5 bg-slate-900/60 border border-slate-700 rounded">🔋 {entry.battery_level}</span>
+                          )}
+                        </div>
+                      )}
 
                       {/* Notes / Narrative */}
                       {entry.notes && (
@@ -919,16 +1005,16 @@ function LogbookContent() {
               <div>
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
                   Veřejné sdílení plavby
-                  <span className="text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded-full font-mono">Tailscale IP</span>
+                  <span className="text-[10px] bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded-full font-mono">Veřejný odkaz</span>
                 </h3>
-                <p className="text-xs text-slate-400">Odkaz přes Tailscale sítě pro sledování trasy v reálném čase</p>
+                <p className="text-xs text-slate-400">Odkaz pro veřejné sledování trasy plavby bez přihlášení</p>
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                  Tailscale Odkaz na lodní deník (100.76.175.109)
+                  Veřejný odkaz na lodní deník
                 </label>
               </div>
               <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800">
@@ -967,6 +1053,41 @@ function LogbookContent() {
                 Zavřít
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {chronicleOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-800 border border-slate-700 rounded-xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-100">🌙 Večerní kronika plavby</h3>
+              <button onClick={() => setChronicleOpen(false)} className="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
+            </div>
+            {chronicleLoading ? (
+              <p className="text-sm text-slate-400 py-6 text-center">Sestavuji denní shrnutí...</p>
+            ) : (
+              <>
+                {chronicleStats && (
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-900/70 rounded-lg p-3 border border-slate-700">
+                    <div><div className="text-slate-400">Vzdálenost</div><div className="font-bold text-white">{chronicleStats.distance_nm} NM</div></div>
+                    <div><div className="text-slate-400">Prům. / Max</div><div className="font-bold text-white">{chronicleStats.avg_speed_kn} / {chronicleStats.max_speed_kn} kn</div></div>
+                    <div><div className="text-slate-400">GPS / Zápisy</div><div className="font-bold text-white">{chronicleStats.gps_points_count} / {chronicleStats.entries_count}</div></div>
+                  </div>
+                )}
+                <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap bg-slate-900/50 border border-slate-700 rounded-lg p-4">
+                  {chronicleText}
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setChronicleOpen(false)} className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-sm">Zavřít</button>
+                  {selectedLogbook?.status === 'active' && (
+                    <button onClick={() => void handleGenerateChronicle(true)} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-semibold">
+                      Uložit do deníku
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

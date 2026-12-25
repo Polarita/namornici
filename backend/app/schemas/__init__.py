@@ -1,37 +1,51 @@
 """Pydantic schemas for API request/response validation."""
-from pydantic import BaseModel, EmailStr, Field
+import re
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 from uuid import UUID
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 # ── User ──────────────────────────────────────────────
 
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
-    email: str
+    email: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=8)
     full_name: Optional[str] = None
     phone: Optional[str] = None
 
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        val = (v or "").strip()
+        if not _EMAIL_RE.match(val):
+            raise ValueError("Invalid email address")
+        return val
+
 
 class UserLogin(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=1)
 
 
 class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     username: str
     email: str
-    full_name: Optional[str]
+    full_name: Optional[str] = None
     role: str
     preferred_language: str
     is_active: bool
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class TokenResponse(BaseModel):
@@ -49,31 +63,44 @@ class VesselCreate(BaseModel):
     call_sign: Optional[str] = None
     port: Optional[str] = None
     vessel_type: Optional[str] = None
+    length: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    beam: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    draft: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    year_built: Optional[int] = Field(None, ge=1800, le=2200)
+    flag_state: Optional[str] = Field(None, max_length=5)
+
+
+class VesselUpdate(BaseModel):
+    name: Optional[str] = Field(None, max_length=255)
+    imo: Optional[str] = None
+    mmsi: Optional[str] = None
+    call_sign: Optional[str] = None
+    port: Optional[str] = None
+    vessel_type: Optional[str] = None
+    length: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    beam: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    draft: Optional[float] = Field(None, gt=0, allow_inf_nan=False)
+    year_built: Optional[int] = Field(None, ge=1800, le=2200)
+    flag_state: Optional[str] = Field(None, max_length=5)
+
+
+class VesselResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    owner_id: UUID
+    name: str
+    imo: Optional[str] = None
+    mmsi: Optional[str] = None
+    call_sign: Optional[str] = None
+    port: Optional[str] = None
+    vessel_type: Optional[str] = None
     length: Optional[float] = None
     beam: Optional[float] = None
     draft: Optional[float] = None
     year_built: Optional[int] = None
     flag_state: Optional[str] = None
-
-
-class VesselResponse(BaseModel):
-    id: UUID
-    owner_id: UUID
-    name: str
-    imo: Optional[str]
-    mmsi: Optional[str]
-    call_sign: Optional[str]
-    port: Optional[str]
-    vessel_type: Optional[str]
-    length: Optional[float]
-    beam: Optional[float]
-    draft: Optional[float]
-    year_built: Optional[int]
-    flag_state: Optional[str]
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 # ── Logbook ───────────────────────────────────────────
@@ -89,6 +116,8 @@ class LogbookCreate(BaseModel):
 
 
 class LogbookResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     vessel_id: Optional[UUID] = None
     vessel_name: Optional[str] = None
@@ -102,13 +131,53 @@ class LogbookResponse(BaseModel):
     closed_at: Optional[datetime] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 # ── Log Entry ─────────────────────────────────────────
 
 class LogEntryCreate(BaseModel):
+    logbook_id: UUID
+    timestamp: datetime
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0, allow_inf_nan=False)
+    course: Optional[float] = Field(None, allow_inf_nan=False)
+    speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    wind_direction: Optional[float] = Field(None, allow_inf_nan=False)
+    wind_speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    pressure: Optional[float] = Field(None, allow_inf_nan=False)
+    visibility: Optional[float] = Field(None, allow_inf_nan=False)
+    sea_state: Optional[str] = None
+    temperature: Optional[float] = Field(None, allow_inf_nan=False)
+    engine_hours: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    fuel_level: Optional[float] = Field(None, allow_inf_nan=False)
+    battery_level: Optional[float] = Field(None, allow_inf_nan=False)
+    notes: Optional[str] = None
+    category: Optional[str] = "navigation"
+
+
+class LogEntryUpdate(BaseModel):
+    logbook_id: Optional[UUID] = None
+    timestamp: Optional[datetime] = None
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0, allow_inf_nan=False)
+    course: Optional[float] = Field(None, allow_inf_nan=False)
+    speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    wind_direction: Optional[float] = Field(None, allow_inf_nan=False)
+    wind_speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    pressure: Optional[float] = Field(None, allow_inf_nan=False)
+    visibility: Optional[float] = Field(None, allow_inf_nan=False)
+    sea_state: Optional[str] = None
+    temperature: Optional[float] = Field(None, allow_inf_nan=False)
+    engine_hours: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    fuel_level: Optional[float] = Field(None, allow_inf_nan=False)
+    battery_level: Optional[float] = Field(None, allow_inf_nan=False)
+    notes: Optional[str] = None
+    category: Optional[str] = None
+
+
+class LogEntryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
     logbook_id: UUID
     timestamp: datetime
     latitude: Optional[float] = None
@@ -125,30 +194,10 @@ class LogEntryCreate(BaseModel):
     fuel_level: Optional[float] = None
     battery_level: Optional[float] = None
     notes: Optional[str] = None
-    category: Optional[str] = "navigation"
-
-
-class LogEntryResponse(BaseModel):
-    id: UUID
-    logbook_id: UUID
-    timestamp: datetime
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    course: Optional[float] = None
-    speed: Optional[float] = None
-    wind_direction: Optional[float] = None
-    wind_speed: Optional[float] = None
-    pressure: Optional[float] = None
-    visibility: Optional[float] = None
-    sea_state: Optional[str] = None
-    notes: Optional[str] = None
     ai_comment: Optional[str] = None
     category: Optional[str] = "navigation"
     is_locked: Optional[bool] = False
     created_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True
 
 
 # ── GPS ───────────────────────────────────────────────
@@ -156,24 +205,25 @@ class LogEntryResponse(BaseModel):
 class GpsPointCreate(BaseModel):
     vessel_id: UUID
     timestamp: datetime
-    latitude: float
-    longitude: float
-    speed: Optional[float] = None
-    course: Optional[float] = None
-    altitude: Optional[float] = None
+    latitude: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
+    speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    course: Optional[float] = Field(None, allow_inf_nan=False)
+    altitude: Optional[float] = Field(None, allow_inf_nan=False)
 
 
 class GpsPointResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     vessel_id: UUID
     timestamp: datetime
     latitude: float
     longitude: float
-    speed: Optional[float]
-    course: Optional[float]
-
-    class Config:
-        from_attributes = True
+    speed: Optional[float] = None
+    course: Optional[float] = None
+    altitude: Optional[float] = None
+    source: Optional[str] = None
 
 
 # ── AI ────────────────────────────────────────────────
@@ -194,7 +244,7 @@ class AiGenerateResponse(BaseModel):
 
 class ExportRequest(BaseModel):
     logbook_id: UUID
-    format: str = "pdf"  # pdf, gpx, csv, json
+    format: str = "pdf"
     language: str = "cs"
 
 
@@ -216,7 +266,7 @@ class CrewMemberCreate(BaseModel):
     nickname: Optional[str] = Field(None, max_length=100)
     name: Optional[str] = Field(None, max_length=255)
     role: Optional[str] = None
-    nationality: Optional[str] = None
+    nationality: Optional[str] = Field(None, max_length=5)
     passport_number: Optional[str] = None
     date_of_birth: Optional[datetime] = None
     include_in_watches: bool = True
@@ -224,12 +274,12 @@ class CrewMemberCreate(BaseModel):
 
 
 class CrewMemberUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    nickname: Optional[str] = None
-    name: Optional[str] = None
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+    nickname: Optional[str] = Field(None, max_length=100)
+    name: Optional[str] = Field(None, max_length=255)
     role: Optional[str] = None
-    nationality: Optional[str] = None
+    nationality: Optional[str] = Field(None, max_length=5)
     passport_number: Optional[str] = None
     date_of_birth: Optional[datetime] = None
     include_in_watches: Optional[bool] = None
@@ -237,6 +287,8 @@ class CrewMemberUpdate(BaseModel):
 
 
 class CrewMemberResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     vessel_id: UUID
     first_name: Optional[str] = None
@@ -251,9 +303,6 @@ class CrewMemberResponse(BaseModel):
     include_in_galley: bool = True
     joined_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-
 
 # ── Weather ───────────────────────────────────────────
 
@@ -266,6 +315,8 @@ class WeatherResponse(BaseModel):
     visibility: float
     sea_state: str
     clouds: float
+    is_fallback: bool = False
+
 
 # ── Watch Groups & Schedules ──────────────────────────
 
@@ -276,14 +327,13 @@ class WatchGroupCreate(BaseModel):
 
 
 class WatchGroupResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     vessel_id: UUID
     name: str
     members: List[CrewMemberResponse] = []
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class WatchScheduleCreate(BaseModel):
@@ -295,27 +345,26 @@ class WatchScheduleCreate(BaseModel):
 
 
 class WatchScheduleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     logbook_id: UUID
     watch_group_id: UUID
     watch_group: WatchGroupResponse
     start_time: datetime
     end_time: datetime
-    notes: Optional[str]
+    notes: Optional[str] = None
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 class AutoScheduleGenerateRequest(BaseModel):
     logbook_id: UUID
     started_at: datetime
     ended_at: datetime
-    watch_duration_hours: float = 2.0
-    persons_per_watch: int = 2
-    watch_start_hour: int = 20
-    watch_start_minute: int = 0
+    watch_duration_hours: float = Field(2.0, ge=0.25, le=24.0, allow_inf_nan=False)
+    persons_per_watch: int = Field(2, ge=1, le=50)
+    watch_start_hour: int = Field(20, ge=0, le=23)
+    watch_start_minute: int = Field(0, ge=0, le=59)
     clear_existing: Optional[bool] = True
 
 
@@ -337,7 +386,7 @@ class GalleyDutyUpdate(BaseModel):
 
 
 class WatchGroupUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=100)
     member_ids: Optional[List[UUID]] = None
 
 
@@ -349,6 +398,8 @@ class WatchScheduleUpdate(BaseModel):
 
 
 class GalleyDutyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     logbook_id: UUID
     date: datetime
@@ -356,11 +407,8 @@ class GalleyDutyResponse(BaseModel):
     cook: CrewMemberResponse
     cleaner_id: UUID
     cleaner: CrewMemberResponse
-    notes: Optional[str]
+    notes: Optional[str] = None
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 # ── AIS ───────────────────────────────────────────────
@@ -371,32 +419,31 @@ class AisTargetCreate(BaseModel):
     name: Optional[str] = None
     call_sign: Optional[str] = None
     ship_type: Optional[str] = None
+    latitude: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
+    speed: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    course: Optional[float] = Field(None, allow_inf_nan=False)
+    heading: Optional[float] = Field(None, allow_inf_nan=False)
+
+
+class AisTargetResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    logbook_id: UUID
+    mmsi: str
+    name: Optional[str] = None
+    call_sign: Optional[str] = None
+    ship_type: Optional[str] = None
     latitude: float
     longitude: float
     speed: Optional[float] = None
     course: Optional[float] = None
     heading: Optional[float] = None
-
-
-class AisTargetResponse(BaseModel):
-    id: UUID
-    logbook_id: UUID
-    mmsi: str
-    name: Optional[str]
-    call_sign: Optional[str]
-    ship_type: Optional[str]
-    latitude: float
-    longitude: float
-    speed: Optional[float]
-    course: Optional[float]
-    heading: Optional[float]
-    cpa: Optional[float]
-    tcpa: Optional[float]
+    cpa: Optional[float] = None
+    tcpa: Optional[float] = None
     is_danger: bool
     timestamp: datetime
-
-    class Config:
-        from_attributes = True
 
 
 # ── Geofence Zones ────────────────────────────────────
@@ -404,28 +451,27 @@ class AisTargetResponse(BaseModel):
 class GeofenceZoneCreate(BaseModel):
     logbook_id: UUID
     name: str = Field(..., max_length=100)
-    zone_type: str = "anchor_watch"  # anchor_watch, marina, danger_zone
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    radius: Optional[float] = None
+    zone_type: str = Field("anchor_watch", max_length=50)
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0, allow_inf_nan=False)
+    radius: Optional[float] = Field(None, gt=0.0, allow_inf_nan=False)
     polygon_coordinates: Optional[List[List[float]]] = None
     is_active: Optional[bool] = True
 
 
 class GeofenceZoneResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     logbook_id: UUID
     name: str
     zone_type: str
-    latitude: Optional[float]
-    longitude: Optional[float]
-    radius: Optional[float]
-    polygon_coordinates: Optional[List[List[float]]]
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    radius: Optional[float] = None
+    polygon_coordinates: Optional[List[List[float]]] = None
     is_active: bool
     created_at: datetime
-
-    class Config:
-        from_attributes = True
 
 
 # ── Cashbox Expenses ─────────────────────────────────
@@ -434,15 +480,18 @@ class CashboxExpenseCreate(BaseModel):
     vessel_id: UUID
     payer_name: Optional[str] = "Kapitán"
     category: str = "proviant"
-    amount: float
-    currency: str = "EUR"
-    description: str
+    amount: float = Field(..., gt=0.0, allow_inf_nan=False)
+    currency: str = Field("EUR", max_length=10)
+    description: str = Field(..., min_length=1, max_length=255)
+    date: Optional[datetime] = None
 
 
 class CashboxExpenseResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     vessel_id: UUID
-    payer_name: Optional[str]
+    payer_name: Optional[str] = None
     category: str
     amount: float
     currency: str
@@ -450,35 +499,128 @@ class CashboxExpenseResponse(BaseModel):
     date: datetime
     created_at: datetime
 
-    class Config:
-        from_attributes = True
-
 
 # ── Anchor Log & Alarm ────────────────────────────────
 
 class AnchorLogCreate(BaseModel):
     vessel_id: UUID
-    latitude: float
-    longitude: float
-    depth: Optional[float] = None
-    chain_length: Optional[float] = None
-    alarm_radius: Optional[float] = 30.0
+    latitude: float = Field(..., ge=-90.0, le=90.0, allow_inf_nan=False)
+    longitude: float = Field(..., ge=-180.0, le=180.0, allow_inf_nan=False)
+    depth: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    chain_length: Optional[float] = Field(None, ge=0.0, allow_inf_nan=False)
+    alarm_radius: Optional[float] = Field(30.0, gt=0.0, le=50000.0, allow_inf_nan=False)
     notes: Optional[str] = None
 
 
 class AnchorLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     vessel_id: UUID
     status: str
     latitude: float
     longitude: float
-    depth: Optional[float]
-    chain_length: Optional[float]
-    alarm_radius: Optional[float]
-    notes: Optional[str]
+    depth: Optional[float] = None
+    chain_length: Optional[float] = None
+    alarm_radius: Optional[float] = None
+    notes: Optional[str] = None
     dropped_at: datetime
-    raised_at: Optional[datetime]
+    raised_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
 
+# ── Live Tracking & Garmin inReach ────────────────────
+
+class VesselTrackerConfigUpdate(BaseModel):
+    is_enabled: Optional[bool] = None
+    garmin_kml_url: Optional[str] = None
+    garmin_password: Optional[str] = None
+    clear_garmin_password: Optional[bool] = False
+    garmin_poll_interval_sec: Optional[int] = Field(None, ge=60, le=3600)
+
+
+class VesselTrackerConfigResponse(BaseModel):
+    vessel_id: UUID
+    has_token: bool
+    token_prefix: Optional[str] = None
+    is_enabled: bool
+    garmin_kml_url: Optional[str] = None
+    has_garmin_password: bool
+    garmin_poll_interval_sec: int
+    last_garmin_poll_at: Optional[datetime] = None
+    last_garmin_status: Optional[str] = None
+    last_point_at: Optional[datetime] = None
+    last_source: Optional[str] = None
+    owntracks_url: str
+    osmand_url: str
+    signalk_url: str
+
+
+class TrackingTokenRotateResponse(BaseModel):
+    token: str
+    token_prefix: str
+    config: VesselTrackerConfigResponse
+
+
+# ── Automation, AI Chronicle & Media ──────────────────
+
+class VesselAutomationUpdate(BaseModel):
+    auto_log_enabled: Optional[bool] = None
+    hourly_interval_min: Optional[int] = Field(None, ge=15, le=360)
+    evening_chronicle_enabled: Optional[bool] = None
+    morning_briefing_enabled: Optional[bool] = None
+
+
+class VesselAutomationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    vessel_id: UUID
+    state: str
+    state_since: Optional[datetime] = None
+    auto_log_enabled: bool
+    hourly_interval_min: int
+    evening_chronicle_enabled: bool
+    morning_briefing_enabled: bool
+    last_auto_entry_at: Optional[datetime] = None
+    last_chronicle_date: Optional[str] = None
+    last_briefing_date: Optional[str] = None
+    last_briefing_text: Optional[str] = None
+    last_briefing_at: Optional[datetime] = None
+
+
+class ChronicleRequest(BaseModel):
+    date: Optional[str] = None
+    save_as_entry: bool = False
+    language: str = "cs"
+
+
+class MediaItemResponse(BaseModel):
+    id: UUID
+    entry_id: UUID
+    logbook_id: Optional[UUID] = None
+    type: Optional[str] = None
+    url: str
+    thumbnail_url: Optional[str] = None
+    file_size: Optional[int] = None
+    gps_latitude: Optional[float] = None
+    gps_longitude: Optional[float] = None
+    caption: Optional[str] = None
+    taken_at: Optional[str] = None
+    camera: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class VesselTelemetryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    vessel_id: UUID
+    timestamp: datetime
+    wind_speed_kn: Optional[float] = None
+    wind_dir_deg: Optional[float] = None
+    depth_m: Optional[float] = None
+    pressure_hpa: Optional[float] = None
+    temperature_c: Optional[float] = None
+    engine_hours: Optional[float] = None
+    fuel_pct: Optional[float] = None
+    battery_v: Optional[float] = None
+    source: Optional[str] = None
+    updated_at: Optional[datetime] = None

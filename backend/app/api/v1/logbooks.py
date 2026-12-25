@@ -1,41 +1,47 @@
 """Logbook routes."""
+from datetime import datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 
 from app.database import get_db
-from app.models import Logbook, Vessel, WatchSchedule, GalleyDuty
+from app.models import (
+    Logbook, Vessel, CrewMember, WatchSchedule, GalleyDuty,
+    AisTarget, GeofenceZone, AnchorLog, VoyageDocument, LogEntry, Media,
+)
 from app.schemas import LogbookCreate, LogbookResponse
 from app.api.v1.auth import get_current_user
-from app.access import require_logbook, require_vessel
-from app.models import CrewMember
+from app.access import require_logbook, require_vessel, accessible_vessel_ids
 
 router = APIRouter()
 
 
+def _to_naive_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 @router.get("", response_model=list[LogbookResponse])
-async def list_logbooks(
+def list_logbooks(
     vessel_id: UUID = None,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    user_vessel_ids = [v.id for v in db.query(Vessel).filter(Vessel.owner_id == str(current_user.id)).all()]
-    user_vessel_ids += [c.vessel_id for c in db.query(CrewMember).filter(CrewMember.user_id == str(current_user.id)).all()]
-
     if vessel_id:
         require_vessel(db, vessel_id, current_user)
         query = select(Logbook).where(Logbook.vessel_id == str(vessel_id))
     else:
-        query = select(Logbook).where(
-            Logbook.vessel_id.in_(user_vessel_ids)
-        )
-    result = db.execute(query)
-    return result.scalars().all()
+        ids = accessible_vessel_ids(db, current_user)
+        if not ids:
+            return []
+        query = select(Logbook).where(Logbook.vessel_id.in_(ids))
+    return db.execute(query.order_by(Logbook.created_at.desc())).scalars().all()
 
 
 @router.post("", response_model=LogbookResponse, status_code=201)
-async def create_logbook(
+def create_logbook(
     data: LogbookCreate,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -44,132 +50,141 @@ async def create_logbook(
     vessel_id = dump.get("vessel_id")
 
     if vessel_id:
-        v_id_str = str(vessel_id)
-        dump["vessel_id"] = v_id_str
-        vessel = require_vessel(db, v_id_str, current_user, owner_only=True)
-        if vessel:
-            dump["vessel_name"] = vessel.name
+        vessel = require_vessel(db, vessel_id, current_user, owner_only=True)
+        dump["vessel_id"] = vessel.id
+        dump["vessel_name"] = vessel.name
     else:
-        # Check if user has an active vessel
         first_vessel = db.query(Vessel).filter(Vessel.owner_id == str(current_user.id)).first()
-        if first_vessel:
-            dump["vessel_id"] = first_vessel.id
-            dump["vessel_name"] = first_vessel.name
-        else:
+        if not first_vessel:
             raise HTTPException(400, "Create an owned vessel before creating a logbook")
+        dump["vessel_id"] = first_vessel.id
+        dump["vessel_name"] = first_vessel.name
+
+    if dump.get("started_at") is None:
+        dump["started_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
+    else:
+        dump["started_at"] = _to_naive_utc(dump["started_at"])
+
+    if dump.get("ended_at") is not None:
+        dump["ended_at"] = _to_naive_utc(dump["ended_at"])
+        if dump["ended_at"] <= dump["started_at"]:
+            raise HTTPException(400, "End time must be after start time")
 
     logbook = Logbook(**dump)
     db.add(logbook)
-    db.commit()
+    db.flush()
     db.refresh(logbook)
     return logbook
 
 
 @router.get("/public/list", response_model=list[dict])
-async def list_public_logbooks(db: Session = Depends(get_db)):
-    """List all active logbooks for public viewing (anonymous access)."""
+def list_public_logbooks(db: Session = Depends(get_db)):
+    """List all active public logbooks (anonymous access)."""
     query = (
         select(Logbook, Vessel.name.label("vessel_name"))
-        .join(Vessel)
+        .outerjoin(Vessel, Logbook.vessel_id == Vessel.id)
         .where(Logbook.status == "active", Logbook.is_public == True)
         .order_by(Logbook.created_at.desc())
     )
     result = db.execute(query)
     logbooks_list = []
-    for row in result:
-        logbook = row[0]
-        vessel_name = row[1]
+    for logbook, joined_vessel_name in result:
         logbooks_list.append({
             "id": logbook.id,
             "vessel_id": logbook.vessel_id,
-            "vessel_name": vessel_name,
+            "vessel_name": joined_vessel_name or logbook.vessel_name or "Neznámá loď",
             "title": logbook.title,
             "voyage_from": logbook.voyage_from,
             "voyage_to": logbook.voyage_to,
             "status": logbook.status,
             "is_public": logbook.is_public,
-            "created_at": logbook.created_at.isoformat() if logbook.created_at else None
+            "started_at": logbook.started_at.isoformat() if logbook.started_at else None,
+            "created_at": logbook.created_at.isoformat() if logbook.created_at else None,
         })
     return logbooks_list
 
 
 @router.get("/public/{logbook_id}", response_model=dict)
-async def get_public_logbook(logbook_id: UUID, db: Session = Depends(get_db)):
-    """Get single logbook details for public viewing."""
-    result = db.execute(select(Logbook).where(Logbook.id == str(logbook_id)))
-    logbook = result.scalar_one_or_none()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    if not logbook.is_public:
-        raise HTTPException(status_code=403, detail="This logbook is private")
+def get_public_logbook(logbook_id: UUID, db: Session = Depends(get_db)):
+    """Get single public logbook details."""
+    logbook = require_logbook(db, logbook_id, public=True)
+    vessel_name = logbook.vessel.name if logbook.vessel else (logbook.vessel_name or "Neznámá loď")
     return {
         "id": logbook.id,
         "vessel_id": logbook.vessel_id,
-        "vessel_name": logbook.vessel.name,
+        "vessel_name": vessel_name,
         "title": logbook.title,
         "voyage_from": logbook.voyage_from,
         "voyage_to": logbook.voyage_to,
         "status": logbook.status,
-        "is_public": logbook.is_public
+        "is_public": logbook.is_public,
+        "started_at": logbook.started_at.isoformat() if logbook.started_at else None,
     }
 
 
 @router.get("/{logbook_id}", response_model=LogbookResponse)
-async def get_logbook(
+def get_logbook(
     logbook_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logbook = require_logbook(db, logbook_id, current_user)
-    return logbook
+    return require_logbook(db, logbook_id, current_user)
 
 
 @router.post("/{logbook_id}/close")
-async def close_logbook(
+def close_logbook(
     logbook_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from datetime import datetime
     from app.services.integrity_service import sign_logbook
-    
-    logbook = require_logbook(db, logbook_id, current_user)
-    
+
     require_logbook(db, logbook_id, current_user, owner_only=True)
     try:
         signature = sign_logbook(str(logbook_id), db)
-        logbook.closed_at = datetime.utcnow()
         return {"status": "closed", "signature": signature}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/{logbook_id}/verify")
-async def verify_logbook(
+def verify_logbook(
     logbook_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     from app.services.integrity_service import verify_logbook_integrity
-    
-    logbook = require_logbook(db, logbook_id, current_user)
-        
-    verification = verify_logbook_integrity(str(logbook_id), db)
-    return verification
+
+    require_logbook(db, logbook_id, current_user)
+    return verify_logbook_integrity(str(logbook_id), db)
 
 
 @router.delete("/{logbook_id}")
-async def delete_logbook(
+def delete_logbook(
     logbook_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logbook = require_logbook(db, logbook_id, current_user)
-    if logbook.vessel.owner_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to delete this logbook")
+    from app.api.v1.documents import remove_document_file
+    from app.api.v1.media import remove_media_files
 
-    db.execute(delete(WatchSchedule).where(WatchSchedule.logbook_id == str(logbook_id)))
-    db.execute(delete(GalleyDuty).where(GalleyDuty.logbook_id == str(logbook_id)))
+    logbook = require_logbook(db, logbook_id, current_user, owner_only=True)
+    lb_id = str(logbook_id)
+
+    docs = db.query(VoyageDocument).filter(VoyageDocument.logbook_id == lb_id).all()
+    for doc in docs:
+        remove_document_file(db, doc)
+        db.delete(doc)
+
+    db.execute(delete(WatchSchedule).where(WatchSchedule.logbook_id == lb_id))
+    db.execute(delete(GalleyDuty).where(GalleyDuty.logbook_id == lb_id))
+    db.execute(delete(AisTarget).where(AisTarget.logbook_id == lb_id))
+    db.execute(delete(GeofenceZone).where(GeofenceZone.logbook_id == lb_id))
+    db.execute(update(AnchorLog).where(AnchorLog.logbook_id == lb_id).values(logbook_id=None))
+
+    for m in db.query(Media).join(LogEntry, Media.entry_id == LogEntry.id).filter(LogEntry.logbook_id == lb_id).all():
+        remove_media_files(m)
+
     db.delete(logbook)
     db.flush()
     return {"status": "deleted"}

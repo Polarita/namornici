@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import { vesselsApi, anchoringApi, gpsApi } from '@/lib/api';
-import { formatDepth } from '@/lib/units';
+import { formatDepth, formatCoords } from '@/lib/units';
 
 interface Vessel {
   id: string;
@@ -26,7 +27,7 @@ interface AnchorData {
 interface AnchorStatusResponse {
   is_anchored: boolean;
   anchor?: AnchorData;
-  latest_gps?: { lat: number; lng: number };
+  latest_gps?: { lat: number; lng: number } | null;
   current_distance_meters: number;
   alarm_triggered: boolean;
 }
@@ -39,8 +40,8 @@ export default function AnchoringPage() {
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const prefilledForVesselRef = useRef<string>('');
 
-  // Drop Anchor Form
   const [lat, setLat] = useState<string>('38.8300');
   const [lng, setLng] = useState<string>('20.7150');
   const [depth, setDepth] = useState<string>('6');
@@ -55,7 +56,11 @@ export default function AnchoringPage() {
   }, []);
 
   useEffect(() => {
-    if (!mounted || !token) return;
+    if (!mounted) return;
+    if (!token) {
+      setLoading(false);
+      return;
+    }
     vesselsApi.list(token)
       .then((data: any) => {
         const list = data as Vessel[];
@@ -66,47 +71,61 @@ export default function AnchoringPage() {
           setLoading(false);
         }
       })
-      .catch((err) => {
-        console.error('Failed to load vessels:', err);
+      .catch(() => {
         setError('Nepodařilo se načíst lodě.');
         setLoading(false);
       });
   }, [token, mounted]);
 
-  const fetchAnchorStatus = async (vesselId: string) => {
+  const fetchAnchorStatus = async (vesselId: string, silent = false) => {
     if (!token || !vesselId) return;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const data: any = await anchoringApi.getStatus(vesselId, token);
       setStatus(data as AnchorStatusResponse);
 
-      // Auto-fill GPS from latest position if available
-      if (data.latest_gps) {
+      // Only pre-fill coordinates once when switching vessels — never overwrite user input on polling
+      if (data.latest_gps && prefilledForVesselRef.current !== vesselId) {
         setLat(data.latest_gps.lat.toString());
         setLng(data.latest_gps.lng.toString());
+        prefilledForVesselRef.current = vesselId;
       }
-    } catch (err) {
-      console.error('Failed to fetch anchor status:', err);
-      setError('Nepodařilo se načíst stav kotvení.');
+    } catch (err: any) {
+      setError(err?.message || 'Nepodařilo se načíst stav kotvení.');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (selectedVesselId) {
-      fetchAnchorStatus(selectedVesselId);
-      // Auto refresh anchor status every 10 seconds
-      const interval = setInterval(() => fetchAnchorStatus(selectedVesselId), 10000);
-      return () => clearInterval(interval);
-    }
+    if (!selectedVesselId || !token) return;
+    fetchAnchorStatus(selectedVesselId);
+    const interval = setInterval(() => fetchAnchorStatus(selectedVesselId, true), 10000);
+    return () => clearInterval(interval);
   }, [selectedVesselId, mounted, token]);
+
+  const handleLoadLatestGps = async () => {
+    if (!token || !selectedVesselId) return;
+    try {
+      setError(null);
+      const latest: any = await gpsApi.getLatest(selectedVesselId, token);
+      if (latest) {
+        setLat(latest.latitude.toString());
+        setLng(latest.longitude.toString());
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Pro tuto loď zatím neexistují GPS data.');
+    }
+  };
 
   const handleDropAnchor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token || !selectedVesselId) return;
     setSubmitting(true);
+    setError(null);
     try {
       await anchoringApi.dropAnchor({
         vessel_id: selectedVesselId,
@@ -118,8 +137,8 @@ export default function AnchoringPage() {
         notes,
       }, token);
       await fetchAnchorStatus(selectedVesselId);
-    } catch (err) {
-      alert('Chyba při spouštění kotvy.');
+    } catch (err: any) {
+      setError(err?.message || 'Chyba při spouštění kotvy.');
     } finally {
       setSubmitting(false);
     }
@@ -128,14 +147,29 @@ export default function AnchoringPage() {
   const handleRaiseAnchor = async () => {
     if (!token || !status?.anchor || !confirm('Opravdu vytáhnout kotvu a ukončit kotevní hlídku?')) return;
     try {
+      setError(null);
       await anchoringApi.raiseAnchor(status.anchor.id, token);
       await fetchAnchorStatus(selectedVesselId);
-    } catch (err) {
-      alert('Chyba při vytahování kotvy.');
+    } catch (err: any) {
+      setError(err?.message || 'Chyba při vytahování kotvy.');
     }
   };
 
   if (!mounted) return <div className="min-h-screen bg-slate-900" />;
+
+  if (!token) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+        <Navbar />
+        <main className="flex-1 flex flex-col items-center justify-center p-6 gap-4 text-center">
+          <p className="text-slate-300">Pro zobrazení kotevního alarmu se musíte přihlásit.</p>
+          <Link href="/login" className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-sm font-semibold transition">
+            Přihlásit se
+          </Link>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
@@ -157,7 +191,10 @@ export default function AnchoringPage() {
               <span className="text-sm text-slate-400 font-medium">Loď:</span>
               <select
                 value={selectedVesselId}
-                onChange={(e) => setSelectedVesselId(e.target.value)}
+                onChange={(e) => {
+                  prefilledForVesselRef.current = '';
+                  setSelectedVesselId(e.target.value);
+                }}
                 className="bg-slate-800 border border-slate-700 text-white rounded px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
               >
                 {vessels.map((v) => (
@@ -170,13 +207,18 @@ export default function AnchoringPage() {
           )}
         </div>
 
+        {error && (
+          <div role="alert" className="p-4 bg-red-950/60 border border-red-800 rounded-xl text-red-200 text-sm">
+            {error}
+          </div>
+        )}
+
         {loading && !status ? (
           <div className="flex justify-center items-center py-20">
             <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-cyan-500"></div>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Active Status Card */}
             <div className="lg:col-span-2 space-y-6">
               {status?.alarm_triggered && (
                 <div className="p-4 bg-red-950 border-2 border-red-600 text-red-200 rounded-2xl animate-pulse shadow-2xl flex items-center gap-3">
@@ -234,11 +276,11 @@ export default function AnchoringPage() {
                     <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Pozice vypuštění kotvy:</span>
-                        <span className="font-mono text-white">{status.anchor.latitude.toFixed(5)}°N, {status.anchor.longitude.toFixed(5)}°E</span>
+                        <span className="font-mono text-white">{formatCoords(status.anchor.latitude, status.anchor.longitude, 5)}</span>
                       </div>
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Čas spuštění:</span>
-                        <span className="text-white">{new Date(status.anchor.dropped_at).toLocaleString()}</span>
+                        <span className="text-white">{new Date(status.anchor.dropped_at).toLocaleString('cs-CZ')}</span>
                       </div>
                       {status.anchor.notes && (
                         <div className="text-xs text-slate-300 pt-2 border-t border-slate-800">
@@ -269,11 +311,21 @@ export default function AnchoringPage() {
               </div>
             </div>
 
-            {/* Drop Anchor Form */}
             <div className="bg-slate-900/80 rounded-2xl p-6 border border-slate-800 shadow-xl space-y-4">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <span>➕</span> Spustit Kotvu & Nastavit Alarm
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  <span>➕</span> Spustit Kotvu
+                </h3>
+                {selectedVesselId && (
+                  <button
+                    type="button"
+                    onClick={handleLoadLatestGps}
+                    className="text-xs text-cyan-400 hover:text-cyan-300 hover:underline"
+                  >
+                    🛰️ Načíst GPS
+                  </button>
+                )}
+              </div>
 
               <form onSubmit={handleDropAnchor} className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
@@ -282,6 +334,8 @@ export default function AnchoringPage() {
                     <input
                       type="number"
                       step="any"
+                      min="-90"
+                      max="90"
                       required
                       value={lat}
                       onChange={(e) => setLat(e.target.value)}
@@ -293,6 +347,8 @@ export default function AnchoringPage() {
                     <input
                       type="number"
                       step="any"
+                      min="-180"
+                      max="180"
                       required
                       value={lng}
                       onChange={(e) => setLng(e.target.value)}
@@ -307,6 +363,7 @@ export default function AnchoringPage() {
                     <input
                       type="number"
                       step="0.1"
+                      min="0"
                       value={depth}
                       onChange={(e) => setDepth(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg p-2 text-sm outline-none focus:border-cyan-500"
@@ -317,6 +374,7 @@ export default function AnchoringPage() {
                     <input
                       type="number"
                       step="1"
+                      min="0"
                       value={chainLength}
                       onChange={(e) => setChainLength(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg p-2 text-sm outline-none focus:border-cyan-500"
@@ -329,6 +387,8 @@ export default function AnchoringPage() {
                   <input
                     type="number"
                     step="1"
+                    min="1"
+                    required
                     value={alarmRadius}
                     onChange={(e) => setAlarmRadius(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg p-2 text-sm outline-none focus:border-cyan-500"
@@ -348,8 +408,8 @@ export default function AnchoringPage() {
 
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="w-full py-3 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
+                  disabled={submitting || !selectedVesselId}
+                  className="w-full py-3 bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 text-white font-bold rounded-xl shadow-lg transition-all flex items-center justify-center gap-2"
                 >
                   <span>⚓</span> Spustit Kotvu & Aktivovat Alarm
                 </button>

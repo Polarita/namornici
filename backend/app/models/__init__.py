@@ -227,7 +227,7 @@ class Module(Base):
     icon = Column(String(50))
     is_active = Column(Boolean, default=False)
     is_installed = Column(Boolean, default=False)
-    config = Column(JSON, default={})
+    config = Column(JSON, default=dict)
     installed_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -379,6 +379,67 @@ class VoyageDocument(Base):
     vessel = relationship("Vessel")
 
 
+class VesselTracker(Base):
+    __tablename__ = "vessel_trackers"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    vessel_id = Column(String(36), ForeignKey("vessels.id"), unique=True, nullable=False, index=True)
+    token_hash = Column(String(64), nullable=True, index=True)
+    token_prefix = Column(String(16), nullable=True)
+    is_enabled = Column(Boolean, default=True, server_default="1")
+    garmin_kml_url = Column(Text, nullable=True)
+    garmin_password = Column(Text, nullable=True)
+    garmin_poll_interval_sec = Column(Integer, default=300)
+    last_garmin_poll_at = Column(DateTime, nullable=True)
+    last_garmin_status = Column(String(255), nullable=True)
+    last_point_at = Column(DateTime, nullable=True)
+    last_source = Column(String(50), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    vessel = relationship("Vessel")
 
 
+class VesselAutomationState(Base):
+    __tablename__ = "vessel_automation_states"
 
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    vessel_id = Column(String(36), ForeignKey("vessels.id"), unique=True, nullable=False, index=True)
+    state = Column(String(30), default="UNKNOWN")  # UNKNOWN, MOORED, ANCHORED, UNDERWAY_SAIL, UNDERWAY_MOTOR
+    state_since = Column(DateTime, nullable=True)
+    auto_log_enabled = Column(Boolean, default=True, server_default="1")
+    hourly_interval_min = Column(Integer, default=60)
+    evening_chronicle_enabled = Column(Boolean, default=True, server_default="1")
+    morning_briefing_enabled = Column(Boolean, default=True, server_default="1")
+    last_auto_entry_at = Column(DateTime, nullable=True)
+    last_state_change_at = Column(DateTime, nullable=True)
+    last_chronicle_date = Column(String(10), nullable=True)
+    last_briefing_date = Column(String(10), nullable=True)
+    last_briefing_text = Column(Text, nullable=True)
+    last_briefing_at = Column(DateTime, nullable=True)
+    last_pressure_alert_at = Column(DateTime, nullable=True)
+    last_lat = Column(Float, nullable=True)
+    last_lng = Column(Float, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    vessel = relationship("Vessel")
+
+
+class VesselTelemetrySnapshot(Base):
+    __tablename__ = "vessel_telemetry_snapshots"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    vessel_id = Column(String(36), ForeignKey("vessels.id"), unique=True, nullable=False, index=True)
+    timestamp = Column(DateTime, nullable=False, default=datetime.utcnow)
+    wind_speed_kn = Column(Float, nullable=True)
+    wind_dir_deg = Column(Float, nullable=True)
+    depth_m = Column(Float, nullable=True)
+    pressure_hpa = Column(Float, nullable=True)
+    temperature_c = Column(Float, nullable=True)
+    engine_hours = Column(Float, nullable=True)
+    fuel_pct = Column(Float, nullable=True)
+    battery_v = Column(Float, nullable=True)
+    source = Column(String(50), default="signalk")
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    vessel = relationship("Vessel")

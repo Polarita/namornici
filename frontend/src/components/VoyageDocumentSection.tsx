@@ -29,9 +29,9 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [pathInput, setPathInput] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState('');
-  const [showAddPath, setShowAddPath] = useState(false);
   const [showAddUrl, setShowAddUrl] = useState(false);
 
   const fetchDocs = async () => {
@@ -42,8 +42,8 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
       const targetId = logbookId || vesselId || 'all';
       const list = await documentsApi.listDocuments(targetId, activeToken);
       setDocuments(list);
-    } catch (err) {
-      console.error('Failed to fetch voyage documents:', err);
+    } catch (err: any) {
+      setError(err?.message || 'Nepodařilo se načíst dokumenty k plavbě.');
     } finally {
       setLoading(false);
     }
@@ -57,9 +57,13 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
     if (!e.target.files || e.target.files.length === 0) return;
     const fileList = Array.from(e.target.files);
     const activeToken = token || localStorage.getItem('token') || '';
+    const failed: string[] = [];
 
     try {
       setUploading(true);
+      setError(null);
+      setNotice(null);
+      let uploadedCount = 0;
       for (const file of fileList) {
         if (file.name.startsWith('.') || file.name.toLowerCase() === 'thumbs.db' || file.name.toLowerCase() === 'desktop.ini') {
           continue;
@@ -70,40 +74,23 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
           if (logbookId) formData.append('logbook_id', logbookId);
           if (vesselId) formData.append('vessel_id', vesselId);
           await documentsApi.uploadFile(formData, activeToken);
+          uploadedCount += 1;
         } catch (singleErr: any) {
-          console.warn(`File upload warning for ${file.name}:`, singleErr);
+          failed.push(`${file.name}: ${singleErr?.message || 'chyba uploadu'}`);
         }
+      }
+      if (failed.length > 0) {
+        setError(`Nepodařilo se nahrát (${failed.length}): ${failed.join('; ')}`);
+      } else if (uploadedCount > 0) {
+        setNotice(`Nahráno souborů: ${uploadedCount}.`);
       }
       await fetchDocs();
       if (onDataUpdated) onDataUpdated();
     } catch (err: any) {
-      alert(`Chyba při nahrávání: ${err.message || err}`);
+      setError(`Chyba při nahrávání: ${err?.message || err}`);
     } finally {
       setUploading(false);
       e.target.value = '';
-    }
-  };
-
-  const handleAddPath = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pathInput.trim()) return;
-    const activeToken = token || localStorage.getItem('token') || '';
-
-    try {
-      setUploading(true);
-      await documentsApi.addPath({
-        logbook_id: logbookId,
-        vessel_id: vesselId,
-        file_path: pathInput.trim(),
-      }, activeToken);
-      setPathInput('');
-      setShowAddPath(false);
-      await fetchDocs();
-      if (onDataUpdated) onDataUpdated();
-    } catch (err: any) {
-      alert(`Chyba při přidávání složky: ${err.message || err}`);
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -114,6 +101,8 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
 
     try {
       setUploading(true);
+      setError(null);
+      setNotice(null);
       await documentsApi.addUrl({
         logbook_id: logbookId,
         vessel_id: vesselId,
@@ -121,10 +110,11 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
       }, activeToken);
       setUrlInput('');
       setShowAddUrl(false);
+      setNotice('Odkaz byl uložen jako záložka podkladů.');
       await fetchDocs();
       if (onDataUpdated) onDataUpdated();
     } catch (err: any) {
-      alert(`Chyba při přidávání odkazu: ${err.message || err}`);
+      setError(`Chyba při přidávání odkazu: ${err?.message || err}`);
     } finally {
       setUploading(false);
     }
@@ -134,11 +124,20 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
     const activeToken = token || localStorage.getItem('token') || '';
     try {
       setLoading(true);
-      await documentsApi.analyzeDoc(docId, activeToken);
+      setError(null);
+      setNotice(null);
+      const res: any = await documentsApi.analyzeDoc(docId, activeToken);
+      if (res?.status === 'disabled') {
+        setNotice('AI analýza je v aktuální konfiguraci serveru vypnutá (AI_ENABLED=false).');
+      } else if (res?.status === 'error') {
+        setError(res?.message || 'AI analýza skončila chybou.');
+      } else {
+        setNotice('AI analýza dokumentu byla dokončena.');
+      }
       await fetchDocs();
       if (onDataUpdated) onDataUpdated();
     } catch (err: any) {
-      alert(`Chyba při AI analýze: ${err.message || err}`);
+      setError(`Chyba při AI analýze: ${err?.message || err}`);
     } finally {
       setLoading(false);
     }
@@ -148,11 +147,12 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
     const activeToken = token || localStorage.getItem('token') || '';
     if (!confirm('Opravdu smazat tento podklad k plavbě?')) return;
     try {
+      setError(null);
       await documentsApi.deleteDoc(docId, activeToken);
       await fetchDocs();
       if (onDataUpdated) onDataUpdated();
     } catch (err: any) {
-      alert(`Chyba při mazání: ${err.message || err}`);
+      setError(`Chyba při mazání: ${err?.message || err}`);
     }
   };
 
@@ -161,15 +161,14 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-700 pb-4">
         <div>
           <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
-            📁 Podklady a dokumenty k plavbě (AI Analýza)
+            📁 Podklady a dokumenty k plavbě
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Nahrajte soubory, celou složku z počítače (PDF, Excel, Word, CSV) nebo odkaz. Gemini 3.6 Flash AI vše automaticky prozkoumá!
+            Nahrajte soubory, ZIP archiv, složku (PDF, Excel, Word, CSV) nebo uložte referenční odkaz.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Upload files / ZIP */}
           <label className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg cursor-pointer transition shadow flex items-center gap-1.5">
             <span>📤 Nahrát soubory / ZIP</span>
             <input
@@ -181,7 +180,6 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
             />
           </label>
 
-          {/* Upload folder directly via browser */}
           <label className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg cursor-pointer transition shadow flex items-center gap-1.5">
             <span>📂 Nahrát celou složku</span>
             <input
@@ -196,64 +194,40 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
             />
           </label>
 
-          {/* Add path button */}
           <button
-            onClick={() => setShowAddPath(!showAddPath)}
-            className="px-3.5 py-2 bg-slate-700 hover:bg-slate-650 text-slate-200 text-xs font-semibold rounded-lg transition shadow flex items-center gap-1.5"
-          >
-            <span>💻 Cesta na serveru</span>
-          </button>
-
-          {/* Add URL button */}
-          <button
+            type="button"
             onClick={() => setShowAddUrl(!showAddUrl)}
-            className="px-3.5 py-2 bg-slate-700 hover:bg-slate-650 text-slate-200 text-xs font-semibold rounded-lg transition shadow flex items-center gap-1.5"
+            className="px-3.5 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold rounded-lg transition shadow flex items-center gap-1.5"
           >
             <span>🌐 Internetový odkaz</span>
           </button>
         </div>
       </div>
 
-      {/* Uploading indicator */}
-      {uploading && (
-        <div className="bg-blue-950/40 border border-blue-800/60 rounded-lg p-3 text-blue-300 text-xs flex items-center gap-2 animate-pulse">
-          <span>⚡ AI analyzuje nahraný podklad a doplňuje podrobnosti plavby...</span>
+      {error && (
+        <div role="alert" className="bg-red-950/50 border border-red-800/70 rounded-lg p-3 text-red-200 text-xs">
+          {error}
         </div>
       )}
 
-      {/* Modal / Form for Local Path */}
-      {showAddPath && (
-        <form onSubmit={handleAddPath} className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3">
-          <label className="block text-xs font-medium text-slate-300">
-            Cesta ke složce nebo souboru na disku (např. `/home/user/plavba_2026/` nebo `C:\plavba\`):
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              placeholder="/home/user/podklady_plavba/"
-              className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none"
-              required
-            />
-            <button
-              type="submit"
-              disabled={uploading}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-lg transition"
-            >
-              Přidat a AI analyzovat
-            </button>
-          </div>
-        </form>
+      {notice && (
+        <div className="bg-blue-950/40 border border-blue-800/60 rounded-lg p-3 text-blue-200 text-xs">
+          {notice}
+        </div>
       )}
 
-      {/* Modal / Form for URL */}
+      {uploading && (
+        <div className="bg-blue-950/40 border border-blue-800/60 rounded-lg p-3 text-blue-300 text-xs flex items-center gap-2 animate-pulse">
+          <span>⏳ Nahrávám podklady k plavbě...</span>
+        </div>
+      )}
+
       {showAddUrl && (
         <form onSubmit={handleAddUrl} className="bg-slate-900 border border-slate-700 rounded-lg p-4 space-y-3">
           <label className="block text-xs font-medium text-slate-300">
-            Internetový odkaz na itinerář / posádku (např. `https://example.com/itinerary`):
+            Internetový odkaz na itinerář / podklady (HTTP/HTTPS, ukládá se jako záložka):
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="url"
               value={urlInput}
@@ -267,14 +241,15 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
               disabled={uploading}
               className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-lg transition"
             >
-              Přidat a AI analyzovat
+              Uložit odkaz
             </button>
           </div>
         </form>
       )}
 
-      {/* Documents List */}
-      {documents.length === 0 ? (
+      {loading && documents.length === 0 ? (
+        <p className="text-xs text-slate-400 py-2">Načítám dokumenty...</p>
+      ) : documents.length === 0 ? (
         <p className="text-xs text-slate-500 italic py-2">
           Zatím nebyly nahrány žádné podklady k této plavbě.
         </p>
@@ -285,15 +260,15 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
               key={doc.id}
               className="bg-slate-900/80 border border-slate-700/80 rounded-xl p-4 flex flex-col gap-2 hover:border-slate-600 transition"
             >
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <span className="text-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="text-xl shrink-0">
                     {doc.doc_type === 'url' ? '🌐' : doc.doc_type === 'folder' ? '📁' : '📄'}
                   </span>
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-200">{doc.title}</h3>
-                    <p className="text-[11px] text-slate-400 font-mono">
-                      {doc.url || doc.file_path || 'Nahraný soubor'}
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-slate-200 truncate">{doc.title}</h3>
+                    <p className="text-[11px] text-slate-400 font-mono truncate">
+                      {doc.url || doc.title || 'Nahraný soubor'}
                     </p>
                   </div>
                 </div>
@@ -311,23 +286,27 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
                     }`}
                   >
                     {doc.ai_status === 'completed'
-                      ? '✅ AI zanalyzováno'
+                      ? '✅ Zanalyzováno'
                       : doc.ai_status === 'processing'
-                      ? '⚡ AI analýza...'
+                      ? '⚡ Analýza...'
                       : doc.ai_status === 'error'
                       ? '❌ Chyba'
-                      : '⏳ Čeká'}
+                      : '⏳ Uloženo'}
                   </span>
 
-                  <button
-                    onClick={() => handleAnalyzeDoc(doc.id)}
-                    className="px-2 py-1 bg-purple-900/50 hover:bg-purple-800 text-purple-200 text-xs font-semibold rounded border border-purple-700/40 transition"
-                    title="Spustit opětovnou AI analýzu souboru"
-                  >
-                    🤖 Spustit AI
-                  </button>
+                  {doc.doc_type !== 'url' && (
+                    <button
+                      type="button"
+                      onClick={() => handleAnalyzeDoc(doc.id)}
+                      className="px-2 py-1 bg-purple-900/50 hover:bg-purple-800 text-purple-200 text-xs font-semibold rounded border border-purple-700/40 transition"
+                      title="Spustit AI analýzu souboru"
+                    >
+                      🤖 Spustit AI
+                    </button>
+                  )}
 
                   <button
+                    type="button"
                     onClick={() => handleDeleteDoc(doc.id)}
                     className="p-1 text-slate-400 hover:text-red-400 transition"
                     title="Smazat podklad"
@@ -340,7 +319,7 @@ export default function VoyageDocumentSection({ logbookId, vesselId, token, onDa
               {doc.ai_summary && (
                 <div className="mt-2 p-3 bg-slate-950/80 rounded-lg border border-slate-700/60 space-y-1 text-xs text-slate-200">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 border-b border-slate-800 pb-1 mb-1.5">
-                    <span>📊 Zjištěné & Využité informace:</span>
+                    <span>📊 Souhrn analýzy:</span>
                     <span className="font-mono">{doc.created_at ? new Date(doc.created_at).toLocaleString('cs-CZ') : ''}</span>
                   </div>
                   <div className="font-mono text-slate-300 whitespace-pre-wrap leading-relaxed">

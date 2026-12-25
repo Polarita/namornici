@@ -2,7 +2,7 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.models import Module
-from datetime import datetime
+from datetime import datetime, timezone
 
 DEFAULT_MODULES = [
     {
@@ -71,7 +71,7 @@ def seed_default_modules(db: Session):
                 is_active=mod_data["is_active"],
                 is_installed=mod_data["is_installed"],
                 config=mod_data["config"],
-                installed_at=datetime.utcnow() if mod_data["is_installed"] else None
+                installed_at=datetime.now(timezone.utc).replace(tzinfo=None) if mod_data["is_installed"] else None
             )
             db.add(new_module)
     db.commit()

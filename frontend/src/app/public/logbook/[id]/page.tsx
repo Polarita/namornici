@@ -4,10 +4,13 @@ import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { publicApi } from '@/lib/api';
+import { API_BASE } from '@/lib/paths';
+import { formatCoords } from '@/lib/units';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 interface GpsPoint {
+  id?: number;
   latitude: number;
   longitude: number;
   speed: number | null;
@@ -129,6 +132,14 @@ export default function PublicLogbookViewPage() {
   const [loading, setLoading] = useState(true);
   const [layer, setLayer] = useState<'osm' | 'seamap' | 'satellite'>('seamap');
   const [mounted, setMounted] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
+  const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const hasFittedBoundsRef = useRef(false);
+  const prevLayerRef = useRef<'osm' | 'seamap' | 'satellite'>('seamap');
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any | null>(null);
@@ -144,20 +155,25 @@ export default function PublicLogbookViewPage() {
     async function loadData() {
       try {
         setLoading(true);
+        setLoadError(null);
         const logData = await publicApi.getLogbook(logbookId);
         setLogbook(logData);
-        
+
         const entriesData = await publicApi.listEntries(logbookId);
         setEntries(entriesData as unknown as LogEntry[]);
-        
-        // Fetch track for the vessel
-        const gpsData = await publicApi.getGpsTrack(logData.id);
-        const sortedGps = [...gpsData].sort(
-          (a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime()
-        );
-        setTrack(sortedGps as unknown as GpsPoint[]);
-      } catch (err) {
-        console.error('Failed to load public logbook:', err);
+
+        try {
+          const gpsData = await publicApi.getGpsTrack(logData.id);
+          const sortedGps = [...gpsData].sort(
+            (a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime()
+          );
+          setTrack(sortedGps as unknown as GpsPoint[]);
+        } catch (gpsErr) {
+          console.warn('Public GPS track unavailable:', gpsErr);
+          setTrack([]);
+        }
+      } catch (err: any) {
+        setLoadError(err?.message || 'Tento veřejný lodní deník není dostupný.');
       } finally {
         setLoading(false);
       }
@@ -166,77 +182,143 @@ export default function PublicLogbookViewPage() {
     loadData();
   }, [mounted, logbookId]);
 
-  // 2. Map rendering hook
+  const drawPublicRoute = (map: any, pts: GpsPoint[]) => {
+    if (!map || !map.isStyleLoaded() || pts.length === 0) return;
+    if (map.getLayer('route')) map.removeLayer('route');
+    if (map.getSource('route')) map.removeSource('route');
+    const coordinates = pts.map(p => [p.longitude, p.latitude]);
+    map.addSource('route', {
+      type: 'geojson',
+      data: {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates },
+      },
+    });
+    map.addLayer({
+      id: 'route',
+      type: 'line',
+      source: 'route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#7170ff', 'line-width': 4 },
+    });
+    if (!hasFittedBoundsRef.current) {
+      const bounds = coordinates.reduce(
+        (acc, coord) => acc.extend(coord as [number, number]),
+        new maplibregl.LngLatBounds(coordinates[0] as [number, number], coordinates[0] as [number, number]),
+      );
+      map.fitBounds(bounds, { padding: 50, maxZoom: 15 });
+      hasFittedBoundsRef.current = true;
+    }
+  };
+
+  // 2. Initialize map once per logbook
   useEffect(() => {
     if (!mounted || !mapContainerRef.current || !logbook) return;
-
-    const initialCenter: [number, number] = track.length > 0 
-      ? [track[track.length - 1].longitude, track[track.length - 1].latitude]
-      : [20.7150, 38.8300];
-
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: getMapStyle(layer),
-      center: initialCenter,
-      zoom: track.length > 0 ? 12 : 9,
+      style: getMapStyle(prevLayerRef.current),
+      center: [20.7150, 38.8300],
+      zoom: 9,
     });
-
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
+    map.on('load', () => drawPublicRoute(map, track));
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, [mounted, logbook]);
 
-    map.on('load', () => {
-      // Draw GPS track
-      if (track.length > 0) {
-        const coordinates = track.map(p => [p.longitude, p.latitude]);
+  // 3. Update route when track loads
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || track.length === 0) return;
+    if (map.isStyleLoaded()) {
+      drawPublicRoute(map, track);
+    }
+  }, [track]);
 
-        map.addSource('route', {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: coordinates
-            }
-          }
+  // 4. Switch style without recreating WebGL context
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || prevLayerRef.current === layer) return;
+    prevLayerRef.current = layer;
+    map.setStyle(getMapStyle(layer));
+    const onStyleLoad = () => drawPublicRoute(map, track);
+    map.on('style.load', onStyleLoad);
+    return () => {
+      map.off('style.load', onStyleLoad);
+    };
+  }, [layer]);
+
+  // 5. Connect anonymous SSE live stream for public logbook
+  useEffect(() => {
+    if (!mounted || !logbook?.id || !logbook?.vessel_id) return;
+    setLiveStatus('connecting');
+    const es = new EventSource(`${API_BASE}/tracking/stream/public/logbook/${logbook.id}`);
+
+    es.onopen = () => setLiveStatus('live');
+    es.onerror = () => setLiveStatus('reconnecting');
+    es.addEventListener('connected', () => setLiveStatus('live'));
+    es.addEventListener('gps_point', (ev: MessageEvent) => {
+      try {
+        const pt = JSON.parse(ev.data) as GpsPoint;
+        if (typeof pt.latitude !== 'number' || typeof pt.longitude !== 'number') return;
+        setTrack((prev) => {
+          if (pt.id !== undefined && prev.some((p) => p.id === pt.id)) return prev;
+          return [...prev, pt].sort(
+            (a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime(),
+          );
         });
-
-        map.addLayer({
-          id: 'route',
-          type: 'line',
-          source: 'route',
-          layout: {
-            'line-join': 'round',
-            'line-cap': 'round'
-          },
-          paint: {
-            'line-color': '#7170ff',
-            'line-width': 4
-          }
-        });
-
-        // Add start and end markers
-        new maplibregl.Marker({ color: '#10b981' })
-          .setLngLat(coordinates[0] as [number, number])
-          .addTo(map);
-
-        new maplibregl.Marker({ color: '#ef4444' })
-          .setLngLat(coordinates[coordinates.length - 1] as [number, number])
-          .addTo(map);
-
-        // Fit map bounds to track
-        const bounds = coordinates.reduce((acc, coord) => {
-          return acc.extend(coord as [number, number]);
-        }, new maplibregl.LngLatBounds(coordinates[0] as [number, number], coordinates[0] as [number, number]));
-
-        map.fitBounds(bounds, { padding: 50, maxZoom: 15 });
+      } catch {
+        // Ignore malformed SSE event
       }
     });
 
     return () => {
-      map.remove();
+      es.close();
     };
-  }, [mounted, logbook, track, layer]);
+  }, [mounted, logbook?.id, logbook?.vessel_id]);
+
+  // 6. Time-Travel Replay timer & marker
+  useEffect(() => {
+    if (!replayPlaying || track.length < 2) return;
+    const stepMs = Math.max(80, Math.round(1000 / replaySpeed));
+    const timer = setInterval(() => {
+      setReplayIndex((idx) => {
+        const cur = idx === null ? 0 : idx;
+        if (cur >= track.length - 1) {
+          setReplayPlaying(false);
+          return track.length - 1;
+        }
+        return cur + 1;
+      });
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [replayPlaying, replaySpeed, track.length]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || replayIndex === null || !track[replayIndex]) {
+      if (replayMarkerRef.current) {
+        replayMarkerRef.current.remove();
+        replayMarkerRef.current = null;
+      }
+      return;
+    }
+    const pt = track[replayIndex];
+    if (!replayMarkerRef.current) {
+      const el = document.createElement('div');
+      el.className = 'w-7 h-7 rounded-full bg-amber-500/90 border-2 border-white shadow-xl flex items-center justify-center text-sm pointer-events-none';
+      el.textContent = '⛵';
+      replayMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([pt.longitude, pt.latitude])
+        .addTo(map);
+    } else {
+      replayMarkerRef.current.setLngLat([pt.longitude, pt.latitude]);
+    }
+  }, [replayIndex, track, layer]);
 
   if (!mounted) {
     return <div className="min-h-screen bg-[#08090a]" />;
@@ -247,13 +329,17 @@ export default function PublicLogbookViewPage() {
       {/* Header */}
       <header className="bg-[#0f1011] border-b border-white/[0.05] px-6 py-4 flex-shrink-0 flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Link href="/" className="px-3 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700/60 rounded-lg text-xs font-semibold tracking-tight transition flex items-center gap-1.5 shadow-lg shadow-black/20">
+          <Link href="/" className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/60 rounded-lg text-xs font-semibold tracking-tight transition flex items-center gap-1.5 shadow-lg shadow-black/20">
             🏠 Domů
           </Link>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-red-500 font-bold uppercase tracking-wider bg-red-950/40 border border-red-800/30 px-2 py-0.5 rounded-full animate-pulse">Live</span>
+            <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+              liveStatus === 'live'
+                ? 'text-emerald-300 bg-emerald-950/40 border-emerald-700/40'
+                : 'text-amber-300 bg-amber-950/40 border-amber-700/40 animate-pulse'
+            }`}>{liveStatus === 'live' ? 'Live' : 'Reconnect'}</span>
             <h1 className="text-sm font-semibold tracking-tight text-[#f7f8f8]">
-              {logbook ? `${logbook.title} (Loď: ${logbook.vessel_name})` : 'Načítám...'}
+              {logbook ? `${logbook.title} (Loď: ${logbook.vessel_name})` : loadError ? 'Deník není dostupný' : 'Načítám...'}
             </h1>
           </div>
         </div>
@@ -268,6 +354,62 @@ export default function PublicLogbookViewPage() {
         <div className="flex-1 md:w-3/5 h-1/2 md:h-full relative border-b md:border-b-0 md:border-r border-white/[0.05]">
           <div ref={mapContainerRef} className="w-full h-full" />
           
+          {/* Compact Time-Travel Replay bar */}
+          {track.length > 1 && (
+            <div className="absolute top-3 right-3 left-14 sm:left-auto z-10 bg-[#0f1011]/95 border border-white/[0.08] rounded-lg px-2.5 py-1.5 shadow-2xl backdrop-blur-sm flex items-center gap-2 max-w-[calc(100%-68px)] sm:w-[320px]">
+              <button
+                type="button"
+                onClick={() => {
+                  if (replayIndex === null || replayIndex >= track.length - 1) {
+                    setReplayIndex(0);
+                    setReplayPlaying(true);
+                  } else {
+                    setReplayPlaying((p) => !p);
+                  }
+                }}
+                className="w-6 h-6 flex items-center justify-center rounded bg-[#5e6ad2] hover:bg-[#7170ff] text-white text-[10px] font-bold shrink-0"
+              >
+                {replayPlaying ? '⏸' : '▶'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : 1))}
+                className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-200 text-[10px] font-mono shrink-0"
+              >
+                {replaySpeed}×
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={track.length - 1}
+                value={replayIndex ?? track.length - 1}
+                onChange={(e) => {
+                  setReplayPlaying(false);
+                  setReplayIndex(Number(e.target.value));
+                }}
+                aria-label="Přehrání trasy"
+                className="flex-1 min-w-[60px] accent-[#7170ff]"
+              />
+              <span className="text-[10px] font-mono text-slate-300 shrink-0">
+                {track[replayIndex ?? track.length - 1]
+                  ? parseDateSafely(track[replayIndex ?? track.length - 1].timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
+                  : ''}
+              </span>
+              {replayIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIndex(null);
+                  }}
+                  className="text-slate-400 hover:text-white text-[10px] shrink-0"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Layer switcher */}
           <div className="absolute bottom-6 left-6 z-10 bg-[#0f1011]/90 border border-white/[0.08] rounded-lg p-1 flex gap-1 shadow-2xl backdrop-blur-sm">
             <button
@@ -310,6 +452,10 @@ export default function PublicLogbookViewPage() {
                 <div className="animate-spin w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full mx-auto" />
                 <p className="text-xs text-slate-500 mt-3 uppercase tracking-wider font-medium">Načítám data...</p>
               </div>
+            ) : loadError ? (
+              <div role="alert" className="text-center py-12 bg-red-950/30 border border-red-800/50 rounded-xl p-6">
+                <p className="text-sm font-semibold text-red-200">{loadError}</p>
+              </div>
             ) : entries.length === 0 ? (
               <div className="text-center py-16 bg-[#0f1011]/40 border border-white/[0.03] rounded-xl p-8">
                 <span className="text-3xl mb-2 block">📝</span>
@@ -328,10 +474,10 @@ export default function PublicLogbookViewPage() {
                     <div className="bg-[#0f1011] border border-white/[0.05] rounded-xl p-4 shadow-sm hover:border-[#5e6ad2]/20 transition">
                       <div className="flex justify-between items-center mb-2 flex-wrap gap-1.5">
                         <span className="text-[10px] font-mono-custom text-[#7170ff] font-medium">
-                          {new Date(entry.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })} UTC
+                          {parseDateSafely(entry.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}
                         </span>
                         <span className="text-[10px] text-slate-500">
-                          {new Date(entry.timestamp).toLocaleDateString('cs-CZ')}
+                          {parseDateSafely(entry.timestamp).toLocaleDateString('cs-CZ')}
                         </span>
                       </div>
                       
@@ -342,18 +488,18 @@ export default function PublicLogbookViewPage() {
                       {/* Info grid */}
                       <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-500 bg-white/[0.01] border border-white/[0.03] p-2 rounded">
                         {entry.latitude !== null && entry.latitude !== undefined && entry.longitude !== null && entry.longitude !== undefined && (
-                          <div>📍 Pozice: <span className="text-slate-300 font-mono-custom">{Number(entry.latitude).toFixed(4)}°N, {Number(entry.longitude).toFixed(4)}°E</span></div>
+                          <div>📍 Pozice: <span className="text-slate-300 font-mono-custom">{formatCoords(entry.latitude, entry.longitude, 4)}</span></div>
                         )}
-                        {entry.speed !== null && (
+                        {entry.speed !== null && entry.speed !== undefined && (
                           <div>🚀 Rychlost: <span className="text-slate-300 font-mono-custom">{entry.speed} kn</span></div>
                         )}
-                        {entry.course !== null && (
+                        {entry.course !== null && entry.course !== undefined && (
                           <div>🧭 Kurz: <span className="text-slate-300 font-mono-custom">{entry.course}°</span></div>
                         )}
-                        {entry.pressure !== null && (
+                        {entry.pressure !== null && entry.pressure !== undefined && (
                           <div>📊 Tlak: <span className="text-slate-300 font-mono-custom">{entry.pressure} hPa</span></div>
                         )}
-                        {entry.wind_speed !== null && (
+                        {entry.wind_speed !== null && entry.wind_speed !== undefined && (
                           <div>💨 Vítr: <span className="text-slate-300 font-mono-custom">{entry.wind_speed} kn {entry.wind_direction ? `(${entry.wind_direction}°)` : ''}</span></div>
                         )}
                       </div>

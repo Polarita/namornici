@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.access import require_logbook, require_related
 from app.database import get_db
-from app.models import GalleyDuty, Logbook, CrewMember
+from app.models import GalleyDuty, CrewMember
 from app.schemas import GalleyDutyCreate, GalleyDutyResponse, GalleyDutyUpdate
 from app.api.v1.auth import get_current_user
 
@@ -14,22 +14,17 @@ router = APIRouter()
 
 
 @router.get("/schedule/{logbook_id}", response_model=list[GalleyDutyResponse])
-async def list_galley_duties(
+def list_galley_duties(
     logbook_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logbook = db.query(Logbook).filter(Logbook.id == str(logbook_id)).first()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    require_logbook(db, logbook.id, current_user)
-
-    result = db.execute(
+    logbook = require_logbook(db, logbook_id, current_user)
+    duties = db.execute(
         select(GalleyDuty)
         .where(GalleyDuty.logbook_id == str(logbook_id))
         .order_by(GalleyDuty.date.asc())
-    )
-    duties = result.scalars().all()
+    ).scalars().all()
     for duty in duties:
         require_related(db, CrewMember, duty.cook_id, logbook.vessel_id)
         require_related(db, CrewMember, duty.cleaner_id, logbook.vessel_id)
@@ -37,16 +32,12 @@ async def list_galley_duties(
 
 
 @router.post("/duty", response_model=GalleyDutyResponse, status_code=201)
-async def create_galley_duty(
+def create_galley_duty(
     data: GalleyDutyCreate,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logbook = db.query(Logbook).filter(Logbook.id == str(data.logbook_id)).first()
-    if not logbook:
-        raise HTTPException(status_code=404, detail="Logbook not found")
-    require_logbook(db, logbook.id, current_user)
-
+    logbook = require_logbook(db, data.logbook_id, current_user)
     require_related(db, CrewMember, data.cook_id, logbook.vessel_id)
     require_related(db, CrewMember, data.cleaner_id, logbook.vessel_id)
     duty = GalleyDuty(
@@ -54,18 +45,16 @@ async def create_galley_duty(
         date=data.date,
         cook_id=str(data.cook_id),
         cleaner_id=str(data.cleaner_id),
-        notes=data.notes
+        notes=data.notes,
     )
     db.add(duty)
-    require_related(db, CrewMember, duty.cook_id, logbook.vessel_id)
-    require_related(db, CrewMember, duty.cleaner_id, logbook.vessel_id)
-    db.commit()
+    db.flush()
     db.refresh(duty)
     return duty
 
 
 @router.put("/duty/{duty_id}", response_model=GalleyDutyResponse)
-async def update_galley_duty(
+def update_galley_duty(
     duty_id: UUID,
     data: GalleyDutyUpdate,
     current_user=Depends(get_current_user),
@@ -87,15 +76,13 @@ async def update_galley_duty(
     if data.notes is not None:
         duty.notes = data.notes
 
-    require_related(db, CrewMember, duty.cook_id, logbook.vessel_id)
-    require_related(db, CrewMember, duty.cleaner_id, logbook.vessel_id)
-    db.commit()
+    db.flush()
     db.refresh(duty)
     return duty
 
 
 @router.delete("/duty/{duty_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_galley_duty(
+def delete_galley_duty(
     duty_id: UUID,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -103,8 +90,7 @@ async def delete_galley_duty(
     duty = db.query(GalleyDuty).filter(GalleyDuty.id == str(duty_id)).first()
     if not duty:
         raise HTTPException(status_code=404, detail="Galley duty not found")
-    logbook = require_logbook(db, duty.logbook_id, current_user)
-
+    require_logbook(db, duty.logbook_id, current_user)
     db.delete(duty)
-    db.commit()
+    db.flush()
     return
