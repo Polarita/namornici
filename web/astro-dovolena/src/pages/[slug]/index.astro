@@ -1,5 +1,4 @@
 ---
-export const prerender = true;
 import SailingLayout from '../../layouts/SailingLayout.astro';
 import { VOYAGE_PAGES, loadVoyageHtml, loadSophiaLogbookHtml, type SailingPageMeta } from '../../lib/sailing-data';
 
@@ -18,6 +17,74 @@ const { page } = Astro.props;
 const htmlContent = loadVoyageHtml(page.slug);
 const logbookHtml = page.id === 1303 ? loadSophiaLogbookHtml() : '';
 const videos = page.videos || [];
+const LIVE_LOGBOOK_MAP: Record<string, { slug: string; title: string; description: string }> = {
+  'holandsko-2019': {
+    slug: 'holandsko-2019',
+    title: 'Plavba č. 1 · Holandsko 2019 v lodním deníku',
+    description: 'Otevřete záznam plavby Frískem a IJsselmeer s mapou oblasti, ukázkami z videa a YouTube filmem.',
+  },
+  'chorvatsko-sibenik-vodice-2019': {
+    slug: 'chorvatsko-sibenik-vodice-2019',
+    title: 'Plavba č. 2 · Chorvatsko – Šibenik & Vodice 2019 (Kurz C) v lodním deníku',
+    description: 'Kvalifikační plavba pro průkaz C na lodi Golf 2 (Sun Odyssey 45.2, 136 NM) se 188 GPS body, 7 zápisy a 20 fotografiemi.',
+  },
+  'recko-2020': {
+    slug: 'recko-2020',
+    title: 'Plavba č. 3 · Řecko 2020 (Sarónský záliv) v lodním deníku',
+    description: 'První kapitánská plavba na S/Y ESET s trasou po moři, denními zápisky, skenem knížky a YouTube videi.',
+  },
+  'italie-2021': {
+    slug: 'italie-2021',
+    title: 'Plavba č. 4 · Itálie – Liparské ostrovy 2021 v lodním deníku',
+    description: 'Okruh kolem Liparských ostrovů a sopky Stromboli na lodi White Lady (Bavaria 45, 132 NM) s mapou, zápisky a videem.',
+  },
+  'chorvatsko-2021': {
+    slug: 'chorvatsko-2021',
+    title: 'Plavba č. 5 · Chorvatsko – Dalmácie 2021 v lodním deníku',
+    description: 'Flotilová plavba šesti lodí z Kaštely (Živa · Sun Odyssey 49, 196 NM) s mapou, skenem knížky a filmem.',
+  },
+  'karibik-2022': {
+    slug: 'karibik-2022',
+    title: 'Plavba č. 6 · Karibik – Martinik & Grenadiny 2022 v lodním deníku',
+    description: 'Autentická GPS stopa z plavby na katamaránu Flamboyant (Lucia 40, 296 NM) s mapou, zápisky a filmem.',
+  },
+  'chorvatsko-2023': {
+    slug: 'chorvatsko-2023',
+    title: 'Plavba č. 7 · Chorvatsko – Biograd & Kornati 2023 v lodním deníku',
+    description: 'Velikonoční plavba s autentickou GPS stopou na lodi Tardis (Sun Odyssey 449, 97 NM) a zápisky.',
+  },
+  'thajsko-2023': {
+    slug: 'thajsko-2023',
+    title: 'Plavba č. 8 · Thajsko – Andamanské moře 2023 v lodním deníku',
+    description: 'Plavba na katamaránu Kinara (Lucia 40, 266 NM) mezi Phuketem, Phi Phi, Lantou a ostrovy Racha s filmem.',
+  },
+  'kapverdy-2024': {
+    slug: 'kapverdy-2024',
+    title: 'Plavba č. 9 · Kapverdské ostrovy 2024 (kat. B) v lodním deníku',
+    description: 'Oceánská plavba kat. B na katamaránu Cachaca (FP Bahia 46, 566 NM) s trasou po moři, zápisky a videem.',
+  },
+  'kanarske-ostrovy-2024': {
+    slug: 'kanarske-ostrovy-2024',
+    title: 'Plavba č. 10 · Kanárské ostrovy 2024 v lodním deníku',
+    description: 'Pasátový okruh na lodi Gael (Sun Odyssey 439, 220 NM) kolem Tenerife, El Hierra, La Palmy a La Gomery.',
+  },
+  'recko-2024': {
+    slug: 'recko-2024',
+    title: 'Plavba č. 11 · Řecko – Athény 2024 v lodním deníku',
+    description: 'Podzimní plavba Sarónským zálivem na lodi Ouranos (Bavaria 50, 167 NM) s mapou, zápisky a filmem.',
+  },
+  'karibik-2025': {
+    slug: 'karibik-2025',
+    title: 'Plavba č. 12 · Karibik 2025 v lodním deníku',
+    description: 'Martinik – Dominika – Guadeloupe na katamaránu Harfang (Lucia 40, 290 NM) s mapou, skenem a filmem.',
+  },
+  'recko-lefkada-2026': {
+    slug: 'recko-lefkada-2026',
+    title: 'Plavba č. 13 · Řecko – Lefkada 2026 v lodním deníku',
+    description: 'Interaktivní lodní deník s hloubkovými mapami, 333 GPS body, 60fps Replay, skenem knížky a 2 YouTube filmy.',
+  },
+};
+const liveLogbook = LIVE_LOGBOOK_MAP[page.slug];
 ---
 <SailingLayout page={page}>
   <section class="sail-subhero">
@@ -55,6 +122,17 @@ const videos = page.videos || [];
         <a href="https://www.youtube.com/@Jachtyaplachty-b2r">Všechna videa · Jachty a plachty ↗</a>
       </p>
     </section>
+
+    {liveLogbook && (
+      <div class="sail-archive-box">
+        <p><strong>{liveLogbook.title}</strong></p>
+        <p>{liveLogbook.description}</p>
+        <div class="sail-actions">
+          <a class="sail-button" href={`https://denik.namornici.online/@vaclav/${liveLogbook.slug}`} target="_blank" rel="noopener noreferrer">🗺️ Otevřít v novém lodním deníku ↗</a>
+          <a class="sail-secondary" href="https://denik.namornici.online/@vaclav" target="_blank" rel="noopener noreferrer">⚓ Profil kapitána @vaclav ↗</a>
+        </div>
+      </div>
+    )}
 
     {logbookHtml && <Fragment set:html={logbookHtml} />}
 

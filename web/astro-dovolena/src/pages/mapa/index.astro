@@ -1,5 +1,4 @@
 ---
-export const prerender = true;
 import SailingLayout from '../../layouts/SailingLayout.astro';
 import { SAILING_PAGES } from '../../lib/sailing-data';
 
@@ -11,18 +10,122 @@ const page = SAILING_PAGES.find((p) => p.id === 880)!;
       <a href="/">← Všechny plavby</a>
       <p class="sail-eyebrow">JACHTY A PLACHTY</p>
       <h1>{page.heading}</h1>
-      <p>Interaktivní lodní deník, námořní mapy OpenSeaMap a satelitní lokátor Garmin.</p>
+      <p>Interaktivní lodní deník, hloubkové mapy (OpenWaters Seamap, EMODnet Bathymetry), plachetnicový plánovač tras a satelitní lokátor Garmin.</p>
     </div>
   </section>
   <div class="sail-wrap sail-reading">
     <h2>Mapy našich cest</h2>
-    <p>Prohlédněte si skutečné záznamy z lodního deníku, satelitní polohu ze zařízení Garmin InReach nebo námořní mapy OpenSeaMap pro jednotlivé oblasti našich plaveb.</p>
+    <p>Prohlédněte si skutečné záznamy z autonomní AI kroniky (rozlišuje plavbu po moři a výlety posádky na břehu), filmový Replay trasy s fotkami a videi s AI popisky, plachetnicový plánovač tras s Weather Routingem a 7 381 ORC polárami, hloubkové námořní mapy (OpenWaters Seamap, EMODnet Bathymetry, OpenSeaMap) i satelitní polohu Garmin InReach.</p>
     <div class="sail-actions">
+      <a class="sail-button" href="https://denik.namornici.online" target="_blank" rel="noopener noreferrer">Živý lodní deník ↗</a>
+      <a class="sail-button" href="https://denik.namornici.online/routes" target="_blank" rel="noopener noreferrer">Plánovač tras &amp; Weather Routing ↗</a>
       <a class="sail-button" href="https://share.garmin.com/cesta">Otevřít mapu Garmin ↗</a>
       <a class="sail-button" href="/recko-lefkada-2026/#sail-logbook-title">Lodní deník Sophia (2026) →</a>
       <a class="sail-secondary" href="/#plavby">Vybrat plavbu →</a>
     </div>
     <p class="sail-note">Mapa Garmin se otevře jako externí služba. Zobrazený bod nemusí představovat aktuální polohu.</p>
+    <h2>Živé sledování plaveb</h2>
+    <p id="live-logbook-status" class="sail-note">Načítám aktuální veřejné plavby z denik.namornici.online…</p>
+    <div id="live-logbook-widget" class="sail-region-grid"></div>
+    <script is:inline>
+      (function () {
+        var WIDGET_URL = 'https://denik.namornici.online/api/v1/tracking/public/widget';
+        var container = document.getElementById('live-logbook-widget');
+        var statusEl = document.getElementById('live-logbook-status');
+        if (!container || !statusEl) return;
+
+        var STATE_LABELS = {
+          MOORED: 'V přístavu',
+          ANCHORED: 'Na kotvě',
+          UNDERWAY_SAIL: 'Pod plachtami',
+          UNDERWAY_MOTOR: 'Na motor',
+          ASHORE: 'Výlet na břehu',
+          UNKNOWN: 'Sledování aktivní',
+        };
+
+        function formatPos(pt) {
+          if (!pt || typeof pt.latitude !== 'number' || typeof pt.longitude !== 'number') {
+            return 'Poloha zatím nezaznamenána';
+          }
+          var latDir = pt.latitude >= 0 ? 'N' : 'S';
+          var lonDir = pt.longitude >= 0 ? 'E' : 'W';
+          var parts = [
+            Math.abs(pt.latitude).toFixed(4) + '° ' + latDir + ', ' + Math.abs(pt.longitude).toFixed(4) + '° ' + lonDir,
+          ];
+          if (typeof pt.speed === 'number') parts.push(pt.speed.toFixed(1) + ' kn');
+          if (typeof pt.course === 'number') parts.push(Math.round(pt.course) + '°');
+          return parts.join(' · ');
+        }
+
+        function setFallback(msg) {
+          statusEl.textContent = msg;
+          while (container.firstChild) container.removeChild(container.firstChild);
+          var link = document.createElement('a');
+          link.className = 'sail-region-card';
+          link.href = 'https://denik.namornici.online';
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          var t = document.createElement('strong');
+          t.textContent = 'Lodní deník namornici.online';
+          var s = document.createElement('span');
+          s.textContent = 'Otevřít živý lodní deník a mapu ↗';
+          link.appendChild(t);
+          link.appendChild(s);
+          container.appendChild(link);
+        }
+
+        fetch(WIDGET_URL)
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            var voyages = (data && Array.isArray(data.voyages)) ? data.voyages : [];
+            if (!voyages.length) {
+              setFallback('Momentálně neprobíhá žádná aktivní veřejná plavba.');
+              return;
+            }
+            statusEl.textContent = 'Aktivní veřejné plavby (' + voyages.length + ') — aktualizace v reálném čase:';
+            while (container.firstChild) container.removeChild(container.firstChild);
+
+            var firstSpan = null;
+            voyages.forEach(function (v, idx) {
+              var card = document.createElement('a');
+              card.className = 'sail-region-card';
+              card.href = v.public_url || 'https://denik.namornici.online';
+              card.target = '_blank';
+              card.rel = 'noopener noreferrer';
+
+              var title = document.createElement('strong');
+              title.textContent = (v.title || 'Plavba') + ' · ' + (v.vessel_name || 'Loď');
+
+              var meta = document.createElement('span');
+              var stateLabel = STATE_LABELS[v.state] || STATE_LABELS.UNKNOWN;
+              meta.textContent = stateLabel + ' · ' + formatPos(v.latest_point) + ' · ' + (v.entries_count || 0) + ' zápisů ↗';
+
+              card.appendChild(title);
+              card.appendChild(meta);
+              container.appendChild(card);
+              if (idx === 0) firstSpan = { el: meta, stateLabel: stateLabel, entries: v.entries_count || 0, sseUrl: v.sse_url };
+            });
+
+            if (firstSpan && firstSpan.sseUrl && typeof EventSource !== 'undefined') {
+              try {
+                var es = new EventSource(firstSpan.sseUrl);
+                es.addEventListener('gps_point', function (ev) {
+                  try {
+                    var pt = JSON.parse(ev.data);
+                    firstSpan.el.textContent = firstSpan.stateLabel + ' · ' + formatPos(pt) + ' · ' + firstSpan.entries + ' zápisů · Live ↗';
+                  } catch {}
+                });
+              } catch {}
+            }
+          })
+          .catch(function () {
+            setFallback('Živá data z lodního deníku jsou dočasně nedostupná.');
+          });
+      })();
+    </script>
     <h3>Námořní mapy oblastí (OpenSeaMap)</h3>
     <div class="sail-region-grid">
       <a class="sail-region-card" href="https://map.openseamap.org/?zoom=9&lat=38.62&lon=20.65" target="_blank" rel="noopener noreferrer"><strong>Jónské moře · Lefkada</strong><span>Řecko 2026 · otevřít v OpenSeaMap ↗</span></a>

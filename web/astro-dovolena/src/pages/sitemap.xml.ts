@@ -1,4 +1,3 @@
-export const prerender = true;
 import type { APIRoute } from 'astro';
 import { SAILING_PAGES } from '../lib/sailing-data';
 

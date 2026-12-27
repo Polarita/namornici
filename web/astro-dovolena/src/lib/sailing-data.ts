@@ -33,7 +33,7 @@ export const SAILING_PAGES: SailingPageMeta[] = [
     title: 'Dovolená na lodi · Plavby, mapy a lodní deníky | Jachty a plachty',
     heading: 'Vítr do plachet. Zážitky do života.',
     description:
-      'Společné námořní plavby na plachetnicích a katamaránech (2019–2026). Přehled vyplutí, trasy v OpenSeaMap, lodní deníky, videa z paluby a kontakty na posádku.',
+      'Společné námořní plavby na plachetnicích a katamaránech (2019–2026). Přehled vyplutí, hloubkové námořní mapy, plachetnicový plánovač tras, živé lodní deníky, videa z paluby a kontakty na posádku.',
     breadcrumbName: 'Dovolená na lodi',
     osmUrl: 'https://map.openseamap.org/?zoom=6&lat=38.50&lon=18.00',
   },
@@ -44,7 +44,7 @@ export const SAILING_PAGES: SailingPageMeta[] = [
     title: 'Mapy plaveb a záznamy tras | Jachty a plachty',
     heading: 'Mapy plaveb a záznamy tras',
     description:
-      'Námořní mapy OpenSeaMap, záznam polohy Garmin InReach a interaktivní mapa lodního deníku z našich společných plaveb.',
+      'Hloubkové námořní mapy (OpenWaters Seamap, EMODnet Bathymetry, OpenSeaMap), plachetnicový plánovač tras s ORC polárami, záznam polohy Garmin InReach a živý lodní deník.',
     breadcrumbName: 'Mapy plaveb',
     osmUrl: 'https://map.openseamap.org/?zoom=6&lat=38.50&lon=18.00',
   },

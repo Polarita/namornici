@@ -1,5 +1,4 @@
 ---
-export const prerender = true;
 import SailingLayout from '../layouts/SailingLayout.astro';
 import { SAILING_PAGES, VOYAGE_PAGES } from '../lib/sailing-data';
 
@@ -14,6 +13,7 @@ const page = SAILING_PAGES.find((p) => p.id === 126)!;
         <p class="sail-lead">Vítejte u našich cest za mořem. Najdete tu kroniku dvanácti plaveb od roku 2019, lodní deníky, námořní mapy, videa z paluby a informace, které drží naši partu na jednom kurzu.</p>
         <div class="sail-actions">
           <a class="sail-button" href="#plavby">Vybrat plavbu <span aria-hidden="true">↗</span></a>
+          <a class="sail-button" href="https://denik.namornici.online/" target="_blank" rel="noopener noreferrer">Lodní deník ↗</a>
           <a class="sail-secondary" href="#z-paluby">Život na palubě ↓</a>
         </div>
         <p class="sail-note">Nasednout. Odvázat lana. A užít si cestu.</p>
@@ -70,11 +70,129 @@ const page = SAILING_PAGES.find((p) => p.id === 126)!;
       <div>
         <p class="sail-eyebrow">OSTROVY, ZÁTOKY A PŘÍSTAVY</p>
         <h2>Kam nás vítr zavál?</h2>
-        <p>Mapy a trasy mají své vlastní místo. Otevřete přehled námořních map OpenSeaMap, záznam z lodního deníku Sophia i satelitní sledování Garmin.</p>
-        <a class="sail-button" href="/mapa/">Otevřít mapy →</a>
+        <p>Mapy a trasy mají své vlastní místo. Otevřete přehled hloubkových námořních map (OpenWaters Seamap, EMODnet Bathymetry, OpenSeaMap), filmový Replay s oddělenými výlety po souši a fotkami/videi s AI popisky, plachetnicový plánovač tras se 7 381 ORC polárami i satelitní sledování Garmin.</p>
+        <div class="sail-actions">
+          <a class="sail-button" href="/mapa/">Otevřít mapy →</a>
+          <a class="sail-button" href="https://denik.namornici.online/routes" target="_blank" rel="noopener noreferrer">Plánovač tras ↗</a>
+          <a class="sail-secondary" href="https://denik.namornici.online/" target="_blank" rel="noopener noreferrer">Živý lodní deník ↗</a>
+        </div>
       </div>
       <div class="sail-compass" aria-hidden="true">N<br><span>✧</span><br>W &nbsp; ⛵ &nbsp; E<br>S</div>
     </div>
+  </section>
+
+  <section id="portal" class="sail-wrap sail-section">
+    <p class="sail-eyebrow">SDÍLENÉ PROFILY · MAPY · AI STUDIO</p>
+    <h2>🌍 Komunitní portál — Veřejné plavby a cesty</h2>
+    <p>Objevte sdílené profily kapitánů a cestovatelů (<code>/@jméno</code>), hloubkové mapy, 60fps Replay a AI Content Studio pro tvorbu článků, příspěvků i MP4 videí.</p>
+    <div class="sail-actions">
+      <a class="sail-button" href="https://denik.namornici.online/" target="_blank" rel="noopener noreferrer">Otevřít Deník ↗</a>
+      <a class="sail-button" href="https://denik.namornici.online/studio" target="_blank" rel="noopener noreferrer">AI Content Studio ↗</a>
+      <a class="sail-secondary" href="https://denik.namornici.online/routes" target="_blank" rel="noopener noreferrer">Plánovač tras ↗</a>
+    </div>
+    <p id="portal-status" class="sail-note">Načítám veřejné plavby a cesty z portálu…</p>
+    <div id="portal-voyages-grid" class="sail-region-grid"></div>
+    <script is:inline>
+      (function () {
+        var DISCOVER_URL = 'https://denik.namornici.online/api/v1/portal/discover';
+        var grid = document.getElementById('portal-voyages-grid');
+        var statusEl = document.getElementById('portal-status');
+        if (!grid || !statusEl) return;
+
+        function clearEl(el) {
+          while (el.firstChild) el.removeChild(el.firstChild);
+        }
+
+        function showFallback(message) {
+          statusEl.textContent = message;
+          clearEl(grid);
+          var card = document.createElement('a');
+          card.className = 'sail-region-card';
+          card.href = 'https://denik.namornici.online/';
+          card.target = '_blank';
+          card.rel = 'noopener noreferrer';
+          var title = document.createElement('strong');
+          title.textContent = 'Lodní deník namornici.online';
+          var meta = document.createElement('span');
+          meta.textContent = 'Otevřít portál, veřejné plavby a AI Studio ↗';
+          card.appendChild(title);
+          card.appendChild(meta);
+          grid.appendChild(card);
+        }
+
+        function safeVoyageUrl(v) {
+          var handle = (v && typeof v.owner_handle === 'string') ? v.owner_handle.trim() : '';
+          var slug = (v && typeof v.slug === 'string') ? v.slug.trim() : '';
+          if (handle && slug) {
+            return 'https://denik.namornici.online/@' + encodeURIComponent(handle) + '/' + encodeURIComponent(slug);
+          }
+          if (v && typeof v.public_url === 'string' && v.public_url.indexOf('https://denik.namornici.online/') === 0) {
+            return v.public_url;
+          }
+          return 'https://denik.namornici.online/';
+        }
+
+        function formatDistance(v) {
+          var parts = [];
+          var nm = (typeof v.distance_nm === 'number') ? v.distance_nm
+            : (typeof v.total_nm === 'number') ? v.total_nm
+            : (typeof v.sea_nm === 'number') ? v.sea_nm
+            : null;
+          var km = (typeof v.distance_km === 'number') ? v.distance_km
+            : (typeof v.total_km === 'number') ? v.total_km
+            : (typeof v.land_km === 'number') ? v.land_km
+            : null;
+          if (nm !== null && isFinite(nm) && nm > 0) parts.push('⛵ ' + nm.toFixed(1) + ' NM');
+          if (km !== null && isFinite(km) && km > 0) parts.push('🥾 ' + km.toFixed(1) + ' km');
+          return parts.join(' · ');
+        }
+
+        fetch(DISCOVER_URL)
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (data) {
+            var list = Array.isArray(data) ? data
+              : (data && Array.isArray(data.voyages)) ? data.voyages
+              : (data && Array.isArray(data.items)) ? data.items
+              : [];
+            if (!list.length) {
+              showFallback('Zatím nejsou zveřejněny žádné plavby ani cesty.');
+              return;
+            }
+            statusEl.textContent = 'Veřejné plavby a cesty v portálu (' + list.length + '):';
+            clearEl(grid);
+            list.forEach(function (v) {
+              if (!v || typeof v !== 'object') return;
+              var card = document.createElement('a');
+              card.className = 'sail-region-card';
+              card.href = safeVoyageUrl(v);
+              card.target = '_blank';
+              card.rel = 'noopener noreferrer';
+
+              var title = document.createElement('strong');
+              title.textContent = (typeof v.title === 'string' && v.title.trim()) ? v.title.trim() : 'Veřejná cesta';
+
+              var metaParts = [];
+              if (typeof v.owner_handle === 'string' && v.owner_handle.trim()) {
+                metaParts.push('@' + v.owner_handle.trim());
+              }
+              var dist = formatDistance(v);
+              if (dist) metaParts.push(dist);
+              var meta = document.createElement('span');
+              meta.textContent = (metaParts.length ? metaParts.join(' · ') : 'Otevřít cestu') + ' ↗';
+
+              card.appendChild(title);
+              card.appendChild(meta);
+              grid.appendChild(card);
+            });
+          })
+          .catch(function () {
+            showFallback('Seznam veřejných cest se teď nepodařilo načíst.');
+          });
+      })();
+    </script>
   </section>
 
   <section class="sail-wrap sail-section">
@@ -88,6 +206,26 @@ const page = SAILING_PAGES.find((p) => p.id === 126)!;
     <p class="sail-eyebrow">JEŠTĚ KOUSEK MOŘE</p>
     <h2>Potkáme se i mimo palubu.</h2>
     <div class="sail-social">
+      <a href="https://denik.namornici.online/" class="sail-social-card" target="_blank" rel="noopener noreferrer">
+        <span aria-hidden="true">📖</span>
+        <h3>Živý lodní deník</h3>
+        <p>Autonomní AI kronika (moře vs. souš), fotky &amp; videa s AI popisky, filmový Replay a hlasové zápisy ↗</p>
+      </a>
+      <a href="https://denik.namornici.online/routes" class="sail-social-card" target="_blank" rel="noopener noreferrer">
+        <span aria-hidden="true">🧭</span>
+        <h3>Plánovač tras &amp; Weather Routing</h3>
+        <p>Hloubkové mapy, globální autorouting, 7 381 ORC polár a Best Departure ↗</p>
+      </a>
+      <a href="https://fotky.namornici.online/" class="sail-social-card" target="_blank" rel="noopener noreferrer">
+        <span aria-hidden="true">📷</span>
+        <h3>Fotky z našich plaveb</h3>
+        <p>Otevřít fotoarchiv na fotky.namornici.online ↗</p>
+      </a>
+      <a href="https://filmy.namornici.online/" class="sail-social-card" target="_blank" rel="noopener noreferrer">
+        <span aria-hidden="true">🎬</span>
+        <h3>Videa a filmy z cest</h3>
+        <p>Otevřít videotéku na filmy.namornici.online ↗</p>
+      </a>
       <a href="https://www.youtube.com/@Jachtyaplachty-b2r" class="sail-social-card">
         <span aria-hidden="true">▶</span>
         <h3>Videa z našich cest</h3>
