@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import * as maplibregl from 'maplibre-gl';
+import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MediaItem, portalApi, PortalVoyageDetail } from '@/lib/api';
 import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
@@ -107,8 +107,8 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
   const media = detail?.media || [];
   const plannedRoutes = detail?.planned_routes || [];
 
-  const drawOverlayLayers = (map: maplibregl.Map) => {
-    if (!map || !map.isStyleLoaded()) return;
+  const drawOverlayLayers = (map: maplibregl.Map, force = false) => {
+    if (!map || (!force && !map.isStyleLoaded())) return;
 
     // Segmented GPS track
     for (const lid of ['pv-sail', 'pv-motor', 'pv-stationary', 'pv-ashore']) {
@@ -207,7 +207,7 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
   // Init MapLibre once per loaded voyage
   useEffect(() => {
     if (!detail || !mapContainerRef.current) return;
-    const map = new maplibregl.Map({
+    const map = createMap({
       container: mapContainerRef.current,
       style: getMapStyle(prevLayerRef.current),
       center: [16.4, 43.5],
@@ -220,7 +220,7 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
       () => prevLayerRef.current === 'openwaters',
       () => setLayer('seamap'),
     );
-    map.on('load', () => drawOverlayLayers(map));
+    map.on('load', () => drawOverlayLayers(map, true));
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(mapContainerRef.current);
     return () => {
@@ -248,7 +248,7 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
     if (!map || prevLayerRef.current === layer) return;
     prevLayerRef.current = layer;
     map.setStyle(getMapStyle(layer));
-    const onStyleLoad = () => drawOverlayLayers(map);
+    const onStyleLoad = () => drawOverlayLayers(map, true);
     map.on('style.load', onStyleLoad);
     return () => {
       map.off('style.load', onStyleLoad);

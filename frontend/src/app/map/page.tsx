@@ -16,7 +16,7 @@ import {
   SEGMENT_ICONS,
   SEGMENT_LABELS_CS,
 } from '@/lib/track-segments';
-import * as maplibregl from 'maplibre-gl';
+import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
 
@@ -575,7 +575,7 @@ export default function MapPage() {
     // Default Lefkada, Greece coords if no points loaded yet
     const initialCenter: [number, number] = [20.7150, 38.8300];
 
-    const map = new maplibregl.Map({
+    const map = createMap({
       container: mapContainerRef.current,
       style: getMapStyle(layer),
       center: initialCenter,

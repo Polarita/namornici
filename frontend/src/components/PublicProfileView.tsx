@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import * as maplibregl from 'maplibre-gl';
+import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { portalApi, PortalProfile, PortalVoyageSummary } from '@/lib/api';
 import { attachOpenWatersFallback, getMapStyle } from '@/lib/map-styles';
@@ -81,7 +81,7 @@ export default function PublicProfileView({ handle }: { handle: string }) {
     );
     if (voyagesWithCoords.length === 0) return;
 
-    const map = new maplibregl.Map({
+    const map = createMap({
       container: mapContainerRef.current,
       style: getMapStyle('openwaters'),
       center: [16.4, 43.5],
@@ -90,8 +90,8 @@ export default function PublicProfileView({ handle }: { handle: string }) {
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
-    const drawTracks = () => {
-      if (!map.isStyleLoaded()) return;
+    const drawTracks = (force = false) => {
+      if (!force && !map.isStyleLoaded()) return;
       const allPts: [number, number][] = [];
 
       voyagesWithCoords.forEach((voyage, idx) => {
@@ -184,10 +184,10 @@ export default function PublicProfileView({ handle }: { handle: string }) {
       () => {
         activeStyle = 'seamap';
         map.setStyle(getMapStyle('seamap'));
-        map.once('style.load', drawTracks);
+        map.once('style.load', () => drawTracks(true));
       },
     );
-    map.on('load', drawTracks);
+    map.on('load', () => drawTracks(true));
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(mapContainerRef.current);
 

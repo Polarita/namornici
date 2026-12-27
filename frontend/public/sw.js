@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'logbook-shell-v2';
+const SHELL_CACHE = 'logbook-shell-v3';
 const TILES_CACHE = 'logbook-tiles-v1';
 const MAX_TILES = 250;
 const SHELL_URLS = [
@@ -91,9 +91,10 @@ self.addEventListener('fetch', (event) => {
   // Only handle same-origin app assets and navigations below
   if (url.origin !== self.location.origin) return;
 
-  // Next static bundles & PWA assets: Cache-First
+  // Next static bundles, versioned MapLibre workers & PWA assets: Cache-First
   if (
     url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/vendor/maplibre/') ||
     url.pathname === '/icon.svg' ||
     url.pathname === '/manifest.json'
   ) {

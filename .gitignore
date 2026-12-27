@@ -42,3 +42,6 @@ web/astro-dovolena/.astro/
 frontend/certificates/
 *.pem
 *.key
+
+# Build-time copied MapLibre worker assets
+frontend/public/vendor/maplibre/

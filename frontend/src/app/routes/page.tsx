@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import * as maplibregl from 'maplibre-gl';
+import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
 import {
@@ -223,7 +223,7 @@ export default function RoutesPlannerPage() {
   // Initialize MapLibre once
   useEffect(() => {
     if (!mounted || !token || !mapContainerRef.current) return;
-    const map = new maplibregl.Map({
+    const map = createMap({
       container: mapContainerRef.current,
       style: getMapStyle(prevLayerRef.current),
       center: [20.715, 38.65],
@@ -284,8 +284,8 @@ export default function RoutesPlannerPage() {
     const map = mapRef.current;
     if (!map) return;
 
-    const drawLine = () => {
-      if (!map.isStyleLoaded()) return;
+    const drawLine = (force = false) => {
+      if (!force && !map.isStyleLoaded()) return;
       if (map.getLayer('planner-route-line')) map.removeLayer('planner-route-line');
       if (map.getLayer('planner-direct-line')) map.removeLayer('planner-direct-line');
       if (map.getSource('planner-route')) map.removeSource('planner-route');
@@ -326,8 +326,9 @@ export default function RoutesPlannerPage() {
       }
     };
 
-    drawLine();
-    map.on('style.load', drawLine);
+    const onStyleLoad = () => drawLine(true);
+    drawLine(false);
+    map.on('style.load', onStyleLoad);
 
     markersRef.current.forEach((mk) => mk.remove());
     markersRef.current = waypoints.map((wp, idx) => {
@@ -354,7 +355,7 @@ export default function RoutesPlannerPage() {
     });
 
     return () => {
-      map.off('style.load', drawLine);
+      map.off('style.load', onStyleLoad);
     };
   }, [waypoints, geometryCoords, layer]);
 

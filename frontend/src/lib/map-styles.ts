@@ -156,14 +156,31 @@ export function attachOpenWatersFallback(
   const handler = (ev: any) => {
     if (triggered || !isOpenWatersActive()) return;
     const status = ev?.error?.status ?? ev?.status;
+    const url = String(ev?.error?.url || ev?.url || '').toLowerCase();
     const msg = String(ev?.error?.message || ev?.message || '').toLowerCase();
-    const isOwError =
-      msg.includes('openwaters') ||
-      msg.includes('versatiles') ||
-      msg.includes('freenauticalchart') ||
-      (typeof status === 'number' && status >= 400) ||
-      !map.isStyleLoaded();
-    if (isOwError) {
+    const combined = `${url} ${msg}`;
+
+    const isCriticalStatus =
+      status === 401 || status === 403 || (typeof status === 'number' && status >= 500);
+    const isCriticalAsset404 =
+      status === 404 &&
+      (combined.includes('style.json') ||
+        combined.includes('tiles.json') ||
+        combined.includes('raster.json') ||
+        combined.includes('vector.json') ||
+        combined.includes('sprite'));
+    const isStyleOrNetworkFailure =
+      combined.includes('style.json') ||
+      combined.includes('tiles.json') ||
+      combined.includes('raster.json') ||
+      combined.includes('vector.json') ||
+      combined.includes('failed to fetch') ||
+      combined.includes('networkerror') ||
+      combined.includes('cors') ||
+      combined.includes('forbidden') ||
+      combined.includes('403');
+
+    if (isCriticalStatus || isCriticalAsset404 || isStyleOrNetworkFailure) {
       triggered = true;
       onFallbackToSeamap();
     }

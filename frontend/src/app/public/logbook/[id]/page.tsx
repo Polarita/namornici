@@ -17,7 +17,7 @@ import {
   SEGMENT_ICONS,
   SEGMENT_LABELS_CS,
 } from '@/lib/track-segments';
-import * as maplibregl from 'maplibre-gl';
+import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 interface GpsPoint {
@@ -135,8 +135,8 @@ export default function PublicLogbookViewPage() {
     loadData();
   }, [mounted, logbookId]);
 
-  const drawPublicRoute = (map: any, pts: GpsPoint[]) => {
-    if (!map || !map.isStyleLoaded() || pts.length === 0) return;
+  const drawPublicRoute = (map: any, pts: GpsPoint[], force = false) => {
+    if (!map || (!force && !map.isStyleLoaded()) || pts.length === 0) return;
     for (const lid of ['route', 'pub-sail', 'pub-motor', 'pub-stationary', 'pub-ashore']) {
       if (map.getLayer(lid)) map.removeLayer(lid);
     }
@@ -181,7 +181,7 @@ export default function PublicLogbookViewPage() {
   // 2. Initialize map once per logbook
   useEffect(() => {
     if (!mounted || !mapContainerRef.current || !logbook) return;
-    const map = new maplibregl.Map({
+    const map = createMap({
       container: mapContainerRef.current,
       style: getMapStyle(prevLayerRef.current),
       center: [20.7150, 38.8300],
@@ -194,7 +194,7 @@ export default function PublicLogbookViewPage() {
       () => prevLayerRef.current === 'openwaters',
       () => setLayer('seamap'),
     );
-    map.on('load', () => drawPublicRoute(map, track));
+    map.on('load', () => drawPublicRoute(map, track, true));
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(mapContainerRef.current);
     return () => {
@@ -220,7 +220,7 @@ export default function PublicLogbookViewPage() {
     if (!map || prevLayerRef.current === layer) return;
     prevLayerRef.current = layer;
     map.setStyle(getMapStyle(layer));
-    const onStyleLoad = () => drawPublicRoute(map, track);
+    const onStyleLoad = () => drawPublicRoute(map, track, true);
     map.on('style.load', onStyleLoad);
     return () => {
       map.off('style.load', onStyleLoad);
@@ -235,8 +235,8 @@ export default function PublicLogbookViewPage() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const draw = () => {
-      if (!map.isStyleLoaded()) return;
+    const draw = (force = false) => {
+      if (!force && !map.isStyleLoaded()) return;
       if (map.getLayer('public-planned-route-line')) map.removeLayer('public-planned-route-line');
       if (map.getSource('public-planned-route')) map.removeSource('public-planned-route');
       if (publicRoutes.length === 0) return;
@@ -257,9 +257,10 @@ export default function PublicLogbookViewPage() {
         paint: { 'line-color': '#22d3ee', 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.9 },
       });
     };
-    draw();
-    map.on('style.load', draw);
-    return () => { map.off('style.load', draw); };
+    const onStyleLoad = () => draw(true);
+    draw(false);
+    map.on('style.load', onStyleLoad);
+    return () => { map.off('style.load', onStyleLoad); };
   }, [publicRoutes, layer]);
 
   // 5. Connect anonymous SSE live stream for public logbook
