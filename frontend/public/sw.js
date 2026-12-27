@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'logbook-shell-v3';
+const SHELL_CACHE = 'logbook-shell-v4';
 const TILES_CACHE = 'logbook-tiles-v1';
 const MAX_TILES = 250;
 const SHELL_URLS = [
@@ -54,11 +54,71 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function saveSharedFilesToInbox(files) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('namornici-logbook-media-queue', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('media_queue')) {
+          db.createObjectStore('media_queue', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('share_inbox')) {
+          db.createObjectStore('share_inbox', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => {
+        try {
+          const db = req.result;
+          const tx = db.transaction('share_inbox', 'readwrite');
+          const store = tx.objectStore('share_inbox');
+          for (const f of files) {
+            if (!f || typeof f.arrayBuffer !== 'function') continue;
+            store.put({
+              id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              name: f.name || 'shared-media.jpg',
+              type: f.type || 'image/jpeg',
+              blob: f,
+            });
+          }
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
-
   const url = new URL(req.url);
+
+  // Web Share Target (Android / Windows Gallery -> Share -> Logbook)
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === '/share-target') {
+    event.respondWith(
+      (async () => {
+        try {
+          const formData = await req.formData();
+          const files = formData.getAll('media');
+          await saveSharedFilesToInbox(files);
+        } catch {
+          // Ignore malformed share payload
+        }
+        return Response.redirect('/gallery?shared=1', 303);
+      })(),
+    );
+    return;
+  }
+
+  if (req.method !== 'GET') return;
 
   // Never cache API calls, SSE streams, or authenticated backend endpoints
   if (url.pathname.startsWith('/api/') || url.pathname.includes('/api/v1/')) {

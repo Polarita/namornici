@@ -337,6 +337,8 @@ export interface MediaItem {
   file_size: number | null;
   gps_latitude: number | null;
   gps_longitude: number | null;
+  gps_source?: string | null;
+  altitude_m?: number | null;
   caption: string | null;
   taken_at: string | null;
   camera: string | null;

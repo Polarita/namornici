@@ -1,10 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Navbar from '@/components/Navbar';
-import { vesselsApi, logbooksApi, mediaApi, MediaItem } from '@/lib/api';
+import { vesselsApi, logbooksApi, mediaApi, MediaItem, ApiError } from '@/lib/api';
 import { formatCoords } from '@/lib/units';
+import { resizeImagePreservingExif } from '@/lib/image-resize';
+import {
+  consumeSharedInbox,
+  enqueueOfflineMedia,
+  listOfflineMedia,
+  QueuedMediaItem,
+  removeOfflineMedia,
+  syncOfflineMedia,
+} from '@/lib/offline-media';
 
 interface Vessel {
   id: string;
@@ -18,12 +27,54 @@ interface Logbook {
   status: string;
 }
 
+interface PairedUpload {
+  mediaFile: File;
+  srtFile: File | null;
+}
+
 function formatDuration(sec?: number | null): string {
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return '';
   const total = Math.round(sec);
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function stemOf(name: string): string {
+  return name.replace(/\.[^.]+$/, '').toLowerCase();
+}
+
+function pairFilesWithSrt(fileList: File[]): PairedUpload[] {
+  const srts = new Map<string, File>();
+  const media: File[] = [];
+  for (const f of fileList) {
+    if (f.name.toLowerCase().endsWith('.srt')) {
+      srts.set(stemOf(f.name), f);
+    } else {
+      media.push(f);
+    }
+  }
+  return media.map((f) => ({
+    mediaFile: f,
+    srtFile: srts.get(stemOf(f.name)) || null,
+  }));
+}
+
+function gpsSourceLabel(src?: string | null): string | null {
+  switch (src) {
+    case 'exif': return 'EXIF';
+    case 'iso6709': return 'ISO 6709';
+    case 'dji_srt': return 'DJI .SRT';
+    case 'gopro_gpmf': return 'GoPro GPMF';
+    case 'track_interpolated': return 'Dle trasy';
+    default: return null;
+  }
 }
 
 export default function GalleryPage() {
@@ -39,24 +90,43 @@ export default function GalleryPage() {
   const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [queuedItems, setQueuedItems] = useState<QueuedMediaItem[]>([]);
   const [describingId, setDescribingId] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
   const [autoCaption, setAutoCaption] = useState(true);
-  const [file, setFile] = useState<File | null>(null);
+  const [resizePhotos, setResizePhotos] = useState(true);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const blobUrlsRef = useRef<string[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const revokeAllBlobs = () => {
     blobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     blobUrlsRef.current = [];
   };
 
+  const refreshQueue = useCallback(async () => {
+    const q = await listOfflineMedia();
+    setQueuedItems(q);
+  }, []);
+
   useEffect(() => {
     setMounted(true);
     setToken(localStorage.getItem('token'));
+    void refreshQueue();
+    // Pick up any files dropped via Web Share Target
+    void consumeSharedInbox().then((sharedFiles) => {
+      if (sharedFiles.length > 0) {
+        setSelectedFiles((prev) => [...prev, ...sharedFiles]);
+        setNotice(`Přijato ${sharedFiles.length} sdílených souborů z telefonu. Vyberte deník a klikněte na „Nahrát vybrané“.`);
+      }
+    });
     return () => revokeAllBlobs();
-  }, []);
+  }, [refreshQueue]);
 
   useEffect(() => {
     if (!mounted || !token) {
@@ -97,7 +167,7 @@ export default function GalleryPage() {
       });
   }, [token, selectedVesselId]);
 
-  const loadGallery = async (lbId: string) => {
+  const loadGallery = useCallback(async (lbId: string) => {
     if (!token || !lbId) return;
     setLoading(true);
     setError(null);
@@ -124,40 +194,143 @@ export default function GalleryPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     if (selectedLogbookId && token) {
       void loadGallery(selectedLogbookId);
     }
-  }, [selectedLogbookId, token]);
+  }, [selectedLogbookId, token, loadGallery]);
+
+  const handleSyncQueue = useCallback(async () => {
+    if (!token) return;
+    setSyncingQueue(true);
+    setError(null);
+    try {
+      const res = await syncOfflineMedia(token, (done, total, name) => {
+        setUploadProgress(name ? `Synchronizuji frontu (${done + 1}/${total}): ${name}` : null);
+      });
+      await refreshQueue();
+      if (res.uploaded.length > 0 && selectedLogbookId) {
+        await loadGallery(selectedLogbookId);
+        setNotice(`Offline fronta synchronizována: odesláno ${res.uploaded.length} médií.`);
+      }
+      if (res.failed > 0) {
+        setError(`${res.failed} položek ve frontě se nepodařilo odeslat (zůstaly bezpečně uloženy).`);
+      }
+    } finally {
+      setSyncingQueue(false);
+      setUploadProgress(null);
+    }
+  }, [token, selectedLogbookId, loadGallery, refreshQueue]);
+
+  // Auto-sync offline media queue when coming back online
+  useEffect(() => {
+    if (!token) return;
+    const onOnline = () => void handleSyncQueue();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [token, handleSyncQueue]);
+
+  const addPickedFiles = (files: FileList | File[]) => {
+    const incoming = Array.from(files);
+    if (incoming.length === 0) return;
+    setSelectedFiles((prev) => [...prev, ...incoming]);
+  };
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !selectedLogbookId || !file) return;
+    if (!token || !selectedLogbookId || selectedFiles.length === 0) return;
     setUploading(true);
     setError(null);
     setNotice(null);
+
+    const paired = pairFilesWithSrt(selectedFiles);
+    if (paired.length === 0) {
+      setError('Vyberte alespoň jednu fotku nebo video (soubory .SRT se automaticky spárují podle jména).');
+      setUploading(false);
+      return;
+    }
+
+    let okCount = 0;
+    let queuedCount = 0;
+    let totalSavedBytes = 0;
+    const errors: string[] = [];
+
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('logbook_id', selectedLogbookId);
-      if (caption.trim()) fd.append('caption', caption.trim());
-      fd.append('auto_caption', autoCaption && !caption.trim() ? 'true' : 'false');
-      const uploaded = await mediaApi.upload(fd, token);
-      setFile(null);
+      for (let i = 0; i < paired.length; i += 1) {
+        const { mediaFile, srtFile } = paired[i];
+        setUploadProgress(`Zpracovávám ${i + 1}/${paired.length}: ${mediaFile.name}`);
+
+        let uploadFile = mediaFile;
+        if (resizePhotos && !mediaFile.name.toLowerCase().match(/\.(mp4|mov|webm)$/)) {
+          const r = await resizeImagePreservingExif(mediaFile, 1600, 0.84);
+          uploadFile = r.file;
+          if (r.resized && r.originalBytes > r.finalBytes) {
+            totalSavedBytes += r.originalBytes - r.finalBytes;
+          }
+        }
+
+        const takenAtHint = mediaFile.lastModified
+          ? new Date(mediaFile.lastModified).toISOString()
+          : null;
+        const singleCaption = paired.length === 1 ? caption.trim() : '';
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          await enqueueOfflineMedia({
+            logbookId: selectedLogbookId,
+            file: uploadFile,
+            srtFile,
+            caption: singleCaption,
+            autoCaption: autoCaption && !singleCaption,
+            takenAtHint,
+          });
+          queuedCount += 1;
+          continue;
+        }
+
+        try {
+          const fd = new FormData();
+          fd.append('file', uploadFile);
+          fd.append('logbook_id', selectedLogbookId);
+          if (singleCaption) fd.append('caption', singleCaption);
+          fd.append('auto_caption', autoCaption && !singleCaption ? 'true' : 'false');
+          if (takenAtHint) fd.append('taken_at_hint', takenAtHint);
+          if (srtFile) fd.append('srt_file', srtFile);
+          await mediaApi.upload(fd, token);
+          okCount += 1;
+        } catch (err: any) {
+          if (!(err instanceof ApiError)) {
+            await enqueueOfflineMedia({
+              logbookId: selectedLogbookId,
+              file: uploadFile,
+              srtFile,
+              caption: singleCaption,
+              autoCaption: autoCaption && !singleCaption,
+              takenAtHint,
+            });
+            queuedCount += 1;
+          } else {
+            errors.push(`${mediaFile.name}: ${err.message}`);
+          }
+        }
+      }
+
+      setSelectedFiles([]);
       setCaption('');
-      const isVid = uploaded.type === 'video';
-      const gpsMsg = uploaded.gps_latitude !== null && uploaded.gps_longitude !== null
-        ? ` Rozpoznána poloha: ${formatCoords(uploaded.gps_latitude, uploaded.gps_longitude, 4)}.`
-        : ' (Bez GPS metadat.)';
-      const aiMsg = uploaded.ai_captioned ? ' ✨ Njořðr AI vygeneroval popisek.' : '';
-      setNotice(`${isVid ? 'Video nahráno' : 'Fotografie nahrána'} a připnuto k záznamu deníku.${gpsMsg}${aiMsg}`);
-      await loadGallery(selectedLogbookId);
-    } catch (err: any) {
-      setError(err?.message || 'Nahrání média selhalo.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      await refreshQueue();
+      if (okCount > 0) await loadGallery(selectedLogbookId);
+
+      const parts: string[] = [];
+      if (okCount > 0) parts.push(`Nahráno ${okCount} médií`);
+      if (queuedCount > 0) parts.push(`uloženo ${queuedCount} do offline fronty (odešlou se po obnovení signálu)`);
+      if (totalSavedBytes > 0) parts.push(`ušetřeno ${formatBytes(totalSavedBytes)} dat díky zmenšení`);
+      if (parts.length > 0) setNotice(`${parts.join(' · ')}.`);
+      if (errors.length > 0) setError(errors.join(' | '));
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -199,6 +372,8 @@ export default function GalleryPage() {
     }
   };
 
+  const pairedPreview = pairFilesWithSrt(selectedFiles);
+
   if (!mounted) return <div className="min-h-screen bg-slate-900" />;
 
   if (!token) {
@@ -223,7 +398,7 @@ export default function GalleryPage() {
           <div>
             <h1 className="text-2xl font-bold text-white flex items-center gap-2">📸 Fotky &amp; videa plavby</h1>
             <p className="text-xs text-slate-400 mt-1">
-              Automatické čtení EXIF/ISO 6709 GPS, času pořízení, náhledů videí a Njořðr AI popisků s připnutím na mapu.
+              Hromadný upload &amp; Drag &amp; Drop · zmenšení se zachováním EXIF GPS · DJI <code>.SRT</code> &amp; GoPro <code>GPMF</code> · doplnění polohy dle trasy · offline fronta.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -244,52 +419,158 @@ export default function GalleryPage() {
           </div>
         </div>
 
+        {/* Offline queue banner */}
+        {queuedItems.length > 0 && (
+          <div className="bg-amber-950/60 border border-amber-600/60 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-1">
+              <div className="font-bold text-amber-200">
+                📶 Offline fronta médií: čeká {queuedItems.length} položek na odeslání
+              </div>
+              <div className="text-amber-100/80">
+                Soubory jsou bezpečně uloženy v prohlížeči (IndexedDB) a odešlou se automaticky po připojení k internetu.
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSyncQueue()}
+                disabled={syncingQueue}
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 text-white rounded-lg font-semibold"
+              >
+                {syncingQueue ? 'Odesílám…' : '🔄 Synchronizovat frontu'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!confirm('Opravdu vymazat všechny neodeslané soubory z offline fronty?')) return;
+                  for (const q of queuedItems) await removeOfflineMedia(q.id);
+                  await refreshQueue();
+                }}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-semibold"
+              >
+                Vyčistit
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && <div role="alert" className="p-3 bg-red-950/70 border border-red-700 rounded-lg text-red-200 text-xs">{error}</div>}
         {notice && <div className="p-3 bg-emerald-950/70 border border-emerald-700 rounded-lg text-emerald-200 text-xs">{notice}</div>}
+        {uploadProgress && (
+          <div className="p-3 bg-blue-950/60 border border-blue-600/60 rounded-lg text-blue-200 text-xs font-mono">
+            ⏳ {uploadProgress}
+          </div>
+        )}
 
-        {/* Upload form */}
-        <form onSubmit={handleUpload} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+        {/* Multi-file Drag & Drop Upload Form */}
+        <form onSubmit={handleUpload} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (e.dataTransfer?.files?.length) addPickedFiles(e.dataTransfer.files);
+            }}
+            onClick={() => fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition ${
+              dragActive
+                ? 'border-cyan-400 bg-cyan-950/30'
+                : 'border-slate-700 bg-slate-950/50 hover:border-slate-500'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.srt"
+              onChange={(e) => e.target.files && addPickedFiles(e.target.files)}
+              className="hidden"
+            />
+            <div className="text-2xl mb-1">📥</div>
+            <p className="text-sm font-semibold text-slate-100">
+              Přetáhněte sem fotky, videa i DJI <code>.SRT</code> soubory (nebo klikněte)
+            </p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              JPEG/PNG/WEBP (max 15 MB) · MP4/MOV/WEBM (max 50 MB) · DJI .SRT se automaticky spáruje podle názvu
+            </p>
+          </div>
+
+          {selectedFiles.length > 0 && (
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-200">
+                  Vybráno {pairedPreview.length} médií ({selectedFiles.length} souborů celkem)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFiles([]);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="text-slate-400 hover:text-red-300 text-[11px]"
+                >
+                  Zrušit výběr
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                {pairedPreview.map(({ mediaFile, srtFile }, idx) => (
+                  <span
+                    key={`${mediaFile.name}-${idx}`}
+                    className="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-200"
+                  >
+                    {mediaFile.name} ({formatBytes(mediaFile.size)})
+                    {srtFile ? ' + .SRT' : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col md:flex-row items-stretch md:items-end gap-3">
             <div className="flex-1 min-w-0">
               <label className="block text-xs text-slate-400 mb-1">
-                JPEG/PNG/WEBP (max 15 MB) · MP4/MOV/WEBM (max 50 MB)
+                Popisek {pairedPreview.length > 1 ? '(pro hromadný upload se použije AI / automat)' : '(volitelný)'}
               </label>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-700 file:text-slate-100 hover:file:bg-slate-600"
-                required
-              />
-            </div>
-            <div className="flex-1 min-w-0">
-              <label className="block text-xs text-slate-400 mb-1">Popisek (volitelný)</label>
               <input
                 type="text"
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
+                disabled={pairedPreview.length > 1}
                 placeholder="Např. Západ slunce v zátoce Sivota"
                 maxLength={255}
-                className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100"
+                className="w-full px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 disabled:opacity-50"
               />
             </div>
             <button
               type="submit"
-              disabled={uploading || !file || !selectedLogbookId}
+              disabled={uploading || selectedFiles.length === 0 || !selectedLogbookId}
               className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 text-white rounded-lg text-sm font-semibold transition shrink-0"
             >
-              {uploading ? 'Nahrávám…' : '+ Nahrát médium'}
+              {uploading ? 'Nahrávám…' : `+ Nahrát vybrané (${pairedPreview.length})`}
             </button>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={autoCaption}
-              onChange={(e) => setAutoCaption(e.target.checked)}
-              className="rounded bg-slate-800 border-slate-600 text-blue-600"
-            />
-            ✨ Vygenerovat popisek pomocí Njořðr AI (pokud není vyplněn ručně)
-          </label>
+
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-300">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={resizePhotos}
+                onChange={(e) => setResizePhotos(e.target.checked)}
+                className="rounded bg-slate-800 border-slate-600 text-cyan-500"
+              />
+              🗜️ Zmenšit fotky v prohlížeči (max 1600 px, <strong>zachová EXIF GPS</strong>)
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoCaption}
+                onChange={(e) => setAutoCaption(e.target.checked)}
+                className="rounded bg-slate-800 border-slate-600 text-blue-600"
+              />
+              ✨ Vygenerovat popisek pomocí Njořðr AI
+            </label>
+          </div>
         </form>
 
         {/* Grid */}
@@ -305,6 +586,7 @@ export default function GalleryPage() {
             {items.map((item) => {
               const isVideo = item.type === 'video';
               const durTxt = isVideo ? formatDuration(item.duration_s) : '';
+              const srcBadge = gpsSourceLabel(item.gps_source);
               return (
                 <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
                   <button
@@ -336,7 +618,21 @@ export default function GalleryPage() {
                         {item.caption || (isVideo ? 'Video z plavby' : 'Fotografie z plavby')}
                       </p>
                       {item.gps_latitude !== null && item.gps_longitude !== null && (
-                        <p className="font-mono text-[11px] text-emerald-400">📍 {formatCoords(item.gps_latitude, item.gps_longitude, 4)}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[11px] text-emerald-400">
+                            📍 {formatCoords(item.gps_latitude, item.gps_longitude, 4)}
+                          </span>
+                          {srcBadge && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/50 text-[9px] font-mono text-emerald-200">
+                              {srcBadge}
+                            </span>
+                          )}
+                          {typeof item.altitude_m === 'number' && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-700/50 text-[9px] font-mono text-sky-200">
+                              {Math.round(item.altitude_m)} m
+                            </span>
+                          )}
+                        </div>
                       )}
                       {item.taken_at && (
                         <p className="text-[11px] text-slate-400">🕒 {new Date(item.taken_at).toLocaleString('cs-CZ')}</p>

@@ -650,6 +650,8 @@ class MediaItemResponse(BaseModel):
     file_size: Optional[int] = None
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
+    gps_source: Optional[str] = None
+    altitude_m: Optional[float] = None
     caption: Optional[str] = None
     taken_at: Optional[str] = None
     camera: Optional[str] = None

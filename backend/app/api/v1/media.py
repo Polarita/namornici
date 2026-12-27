@@ -23,6 +23,11 @@ from app.models import LogEntry, Media
 from app.schemas import MediaItemResponse
 from app.services.ai_rate_limit import check_ai_rate_limit
 from app.services.ai_service import describe_image_with_ai, process_video_via_bridge
+from app.services.media_geo_service import (
+    extract_gopro_gpmf_gps,
+    interpolate_gps_for_timestamp,
+    parse_dji_srt,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -31,6 +36,7 @@ logger = logging.getLogger(__name__)
 MEDIA_DIR = Path("./uploads/media")
 MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MiB
 MAX_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MiB
+MAX_SRT_BYTES = 5 * 1024 * 1024  # 5 MiB
 
 _FORMAT_TO_EXT = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
 _EXT_TO_MIME = {
@@ -201,6 +207,8 @@ def _serialize_media(media_obj: Media, logbook_id: str, *, public: bool = False)
         file_size=media_obj.file_size,
         gps_latitude=media_obj.gps_latitude,
         gps_longitude=media_obj.gps_longitude,
+        gps_source=meta.get("gps_source"),
+        altitude_m=meta.get("altitude_m"),
         caption=meta.get("caption"),
         taken_at=meta.get("taken_at"),
         camera=meta.get("camera"),
@@ -217,6 +225,8 @@ async def upload_media(
     entry_id: Optional[UUID] = Form(None),
     caption: Optional[str] = Form(None),
     auto_caption: bool = Form(False),
+    taken_at_hint: Optional[str] = Form(None),
+    srt_file: Optional[UploadFile] = File(None),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -253,6 +263,9 @@ async def upload_media(
     }
     duration_s: Optional[float] = None
     thumb_bytes: Optional[bytes] = None
+    gps_source: Optional[str] = None
+    altitude_m: Optional[float] = None
+    drone_points_count: Optional[int] = None
 
     if video_ext is not None:
         media_type = "video"
@@ -270,6 +283,8 @@ async def upload_media(
             "taken_at": v_info.get("taken_at"),
             "camera": v_info.get("camera"),
         }
+        if meta_extracted.get("gps_latitude") is not None and meta_extracted.get("gps_longitude") is not None:
+            gps_source = "iso6709"
         duration_s = v_info.get("duration_s")
         tb64 = v_info.get("thumbnail_base64")
         if isinstance(tb64, str) and tb64:
@@ -293,6 +308,8 @@ async def upload_media(
 
         ext = _FORMAT_TO_EXT[fmt]
         meta_extracted = extract_exif_metadata(img)
+        if meta_extracted.get("gps_latitude") is not None and meta_extracted.get("gps_longitude") is not None:
+            gps_source = "exif"
         try:
             oriented = ImageOps.exif_transpose(img)
             if oriented.mode not in ("RGB", "L"):
@@ -304,6 +321,59 @@ async def upload_media(
         except Exception as exc:
             logger.warning("Thumbnail generation failed: %s", exc)
             thumb_bytes = raw if ext == "jpg" else None
+
+    # Optional DJI .SRT sidecar telemetry
+    if srt_file is not None:
+        srt_raw = await srt_file.read(MAX_SRT_BYTES + 1)
+        if len(srt_raw) > MAX_SRT_BYTES:
+            raise HTTPException(status_code=413, detail="SRT file is too large (max 5 MB)")
+        srt_meta = parse_dji_srt(srt_raw)
+        if srt_meta:
+            if srt_meta.get("points_count"):
+                drone_points_count = int(srt_meta["points_count"])
+            if srt_meta.get("altitude_m") is not None:
+                altitude_m = float(srt_meta["altitude_m"])
+            if not meta_extracted.get("taken_at") and srt_meta.get("taken_at"):
+                meta_extracted["taken_at"] = srt_meta["taken_at"]
+            if (
+                meta_extracted.get("gps_latitude") is None
+                and srt_meta.get("gps_latitude") is not None
+                and srt_meta.get("gps_longitude") is not None
+            ):
+                meta_extracted["gps_latitude"] = srt_meta["gps_latitude"]
+                meta_extracted["gps_longitude"] = srt_meta["gps_longitude"]
+                gps_source = "dji_srt"
+
+    # Optional GoPro GPMF binary telemetry inside MP4/MOV
+    if media_type == "video" and meta_extracted.get("gps_latitude") is None:
+        gpmf_meta = extract_gopro_gpmf_gps(raw)
+        if gpmf_meta:
+            if gpmf_meta.get("gps_latitude") is not None and gpmf_meta.get("gps_longitude") is not None:
+                meta_extracted["gps_latitude"] = gpmf_meta["gps_latitude"]
+                meta_extracted["gps_longitude"] = gpmf_meta["gps_longitude"]
+                gps_source = "gopro_gpmf"
+            if altitude_m is None and gpmf_meta.get("altitude_m") is not None:
+                altitude_m = float(gpmf_meta["altitude_m"])
+            if not meta_extracted.get("taken_at") and gpmf_meta.get("taken_at"):
+                meta_extracted["taken_at"] = gpmf_meta["taken_at"]
+
+    # Fallback timestamp from client file.lastModified when camera stripped EXIF time
+    hint_dt = _parse_iso_naive_utc(taken_at_hint)
+    if not meta_extracted.get("taken_at") and hint_dt is not None:
+        meta_extracted["taken_at"] = hint_dt.isoformat()
+
+    # Time-matching GPS fallback against vessel track when media has no embedded GPS
+    match_dt = _parse_iso_naive_utc(meta_extracted.get("taken_at"))
+    if (
+        meta_extracted.get("gps_latitude") is None
+        and logbook.vessel_id
+        and match_dt is not None
+    ):
+        i_lat, i_lon, i_src = interpolate_gps_for_timestamp(db, str(logbook.vessel_id), match_dt)
+        if i_lat is not None and i_lon is not None:
+            meta_extracted["gps_latitude"] = i_lat
+            meta_extracted["gps_longitude"] = i_lon
+            gps_source = i_src
 
     final_caption = (caption or "").strip()[:255] or None
     ai_captioned = False
@@ -381,6 +451,9 @@ async def upload_media(
             "taken_at": meta_extracted["taken_at"],
             "camera": meta_extracted["camera"],
             "duration_s": duration_s,
+            "gps_source": gps_source,
+            "altitude_m": altitude_m,
+            "drone_points_count": drone_points_count,
             "ext": ext,
             "logbook_id": logbook.id,
         },
