@@ -404,7 +404,7 @@ export default function DashboardPage() {
         {/* ── Features Section ── */}
         <section className="max-w-5xl mx-auto px-6 pb-24 relative z-10">
           <div className="text-xs font-semibold text-[#62666d] uppercase tracking-wider mb-8 text-center">{t('landing.tech_title')}</div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             
             {/* Card 1 */}
             <div className="bg-white/[0.01] border border-white/[0.05] rounded-xl p-6 hover:bg-white/[0.03] hover:border-white/[0.1] transition group">
@@ -426,6 +426,15 @@ export default function DashboardPage() {
 
             {/* Card 3 */}
             <div className="bg-white/[0.01] border border-white/[0.05] rounded-xl p-6 hover:bg-white/[0.03] hover:border-white/[0.1] transition group">
+              <div className="w-10 h-10 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/20 text-[#22d3ee] flex items-center justify-center text-lg mb-5 group-hover:scale-105 transition">🧭</div>
+              <h3 className="text-sm font-semibold tracking-tight text-[#f7f8f8] mb-2">{t('landing.card_routes_title')}</h3>
+              <p className="text-xs text-[#8a8f98] leading-relaxed">
+                {t('landing.card_routes_desc')}
+              </p>
+            </div>
+
+            {/* Card 4 */}
+            <div className="bg-white/[0.01] border border-white/[0.05] rounded-xl p-6 hover:bg-white/[0.03] hover:border-white/[0.1] transition group">
               <div className="w-10 h-10 rounded-lg bg-[#7170ff]/10 border border-[#7170ff]/20 text-[#7170ff] flex items-center justify-center text-lg mb-5 group-hover:scale-105 transition">🤖</div>
               <h3 className="text-sm font-semibold tracking-tight text-[#f7f8f8] mb-2">{t('landing.card_ai_title')}</h3>
               <p className="text-xs text-[#8a8f98] leading-relaxed">
@@ -439,7 +448,7 @@ export default function DashboardPage() {
         {/* ── Footer ── */}
         <footer className="border-t border-white/[0.05] max-w-5xl mx-auto px-6 py-8 flex flex-col md:flex-row items-center justify-between text-xs text-[#62666d]">
           <p>denik.namornici.online · Logbook</p>
-          <p className="font-mono-custom text-[11px] mt-2 md:mt-0 text-[#8a8f98]">LOGBOOK PLATFORM v1.1.0 · MIT LICENCE</p>
+          <p className="font-mono-custom text-[11px] mt-2 md:mt-0 text-[#8a8f98]">LOGBOOK PLATFORM v2.0 · MIT LICENCE</p>
         </footer>
       </div>
     );
@@ -464,6 +473,7 @@ export default function DashboardPage() {
             <Link href="/anchoring" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">⚓ Kotvení</Link>
             <Link href="/cashbox" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">💰 Pokladna</Link>
             <Link href="/map" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">🗺️ Mapa</Link>
+            <Link href="/routes" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">🧭 Plánovač tras</Link>
             <Link href="/settings" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">⚙️ Nastavení</Link>
             <Link href="/help" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-2.5 py-1.5 rounded-md hover:bg-white/[0.04] transition">❓ Nápověda</Link>
 
@@ -540,8 +550,9 @@ export default function DashboardPage() {
           <QuickAction title="Kotvení & Alarm" description="Kotevní geofence, depth & řetěz" href="/anchoring" icon="⚓" />
           <QuickAction title="Lodní Pokladna" description="Rozpočet, proviant, palivo & poplatky" href="/cashbox" icon="💰" />
           <QuickAction title="Mapa & AIS" description="Zobrazení trasy, GPS & AIS terče" href="/map" icon="🗺️" />
+          <QuickAction title="Plánovač tras" description="Hloubkové mapy, globální autorouting a ORC Weather Routing" href="/routes" icon="🧭" />
           <QuickAction title="Správa Plavidel" description="Seznam lodí, rozměry a specifikace" href="/vessels" icon="🚢" />
-          <QuickAction title="Nastavení Systemu" description="Moduly, Telegram bot a PWA" href="/settings" icon="⚙️" />
+          <QuickAction title="Nastavení systému" description="Moduly, stav AI & routingu a PWA" href="/settings" icon="⚙️" />
         </div>
       </main>
     </div>

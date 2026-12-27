@@ -212,7 +212,31 @@ export interface VesselAutomationState {
   last_briefing_at: string | null;
 }
 
+export interface AiStatusResponse {
+  ai_enabled: boolean;
+  provider: string;
+  configured: boolean;
+  voice_configured: boolean;
+  bridge_configured: boolean;
+  bridge_ok: boolean | null;
+  logged_in: boolean | null;
+  ffmpeg: boolean | null;
+  bridge_error: string | null;
+  models: {
+    default: string;
+    complex: string;
+  };
+  rate_limits: {
+    general_per_hour: number;
+    voice_per_hour: number;
+  };
+  public_registration_enabled: boolean;
+}
+
 export const aiApi = {
+  getStatus: (token: string, refresh = false) =>
+    apiFetch<AiStatusResponse>(`/ai/status${refresh ? '?refresh=1' : ''}`, { token }),
+
   generate: (data: Record<string, unknown>, token: string) =>
     apiFetch('/ai/generate-entry', { method: 'POST', body: data, token }),
 
