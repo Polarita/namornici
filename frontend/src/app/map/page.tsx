@@ -6,6 +6,16 @@ import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
 import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, routesApi, MediaItem, PlannedRoute, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
 import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { formatCoords } from '@/lib/units';
+import {
+  buildSegmentedTrackGeoJson,
+  computeSplitTrackStats,
+  findActiveStoryItem,
+  formatVideoDuration,
+  interpolateReplayAt,
+  SEGMENT_COLORS,
+  SEGMENT_ICONS,
+  SEGMENT_LABELS_CS,
+} from '@/lib/track-segments';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
@@ -18,6 +28,10 @@ interface GpsPoint {
   course: number | null;
   timestamp: string;
   source?: string | null;
+  altitude?: number | null;
+  terrain?: string | null;
+  activity_mode?: string | null;
+  water_depth_m?: number | null;
 }
 
 interface Vessel {
@@ -62,6 +76,8 @@ export default function MapPage() {
   const [plannedRoutes, setPlannedRoutes] = useState<PlannedRoute[]>([]);
   const [showPlannedRoute, setShowPlannedRoute] = useState(true);
   const [showWindy, setShowWindy] = useState(false);
+  const [showAshore, setShowAshore] = useState(true);
+  const [mediaLightbox, setMediaLightbox] = useState<{ item: MediaItem; url: string } | null>(null);
 
   // Modal form states for manual entry
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -100,11 +116,14 @@ export default function MapPage() {
   const [trackerEnabledInput, setTrackerEnabledInput] = useState(true);
   const [garminSyncing, setGarminSyncing] = useState(false);
 
-  // Time-Travel Replay state
-  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  // Cinematic 60fps Replay state
+  const [replayProgress, setReplayProgress] = useState<number | null>(null);
   const [replayPlaying, setReplayPlaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20 | 60>(5);
+  const [followCam, setFollowCam] = useState(true);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const replayElRef = useRef<HTMLDivElement | null>(null);
+  const lastCamPanRef = useRef<number>(0);
 
   const markersRef = useRef<any[]>([]);
   const hasFittedBoundsRef = useRef<boolean>(false);
@@ -184,7 +203,7 @@ export default function MapPage() {
   useEffect(() => {
     if (!selectedVesselId || !token) return;
     hasFittedBoundsRef.current = false;
-    setReplayIndex(null);
+    setReplayProgress(null);
     setReplayPlaying(false);
     fetchTrack(selectedVesselId);
     fetchEntries(selectedVesselId);
@@ -309,45 +328,93 @@ export default function MapPage() {
     );
   };
 
-  // Time-Travel Replay timer
+  // Smooth 60fps requestAnimationFrame Replay loop
   useEffect(() => {
     if (!replayPlaying || track.length < 2) return;
-    const stepMs = Math.max(80, Math.round(1000 / replaySpeed));
-    const timer = setInterval(() => {
-      setReplayIndex((idx) => {
-        const cur = idx === null ? 0 : idx;
-        if (cur >= track.length - 1) {
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      setReplayProgress((prev) => {
+        const cur = prev === null ? 0 : prev;
+        const next = cur + dtSec * replaySpeed;
+        if (next >= track.length - 1) {
           setReplayPlaying(false);
           return track.length - 1;
         }
-        return cur + 1;
+        return next;
       });
-    }, stepMs);
-    return () => clearInterval(timer);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [replayPlaying, replaySpeed, track.length]);
 
-  // Animate replay boat marker
+  const activeReplay = replayProgress !== null ? interpolateReplayAt(track, replayProgress) : null;
+  const activeStory = activeReplay ? findActiveStoryItem(activeReplay.timestampMs, entries, photos) : null;
+
+  // Animate replay marker, growing luminous trail, and optional follow-cam
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || replayIndex === null || !track[replayIndex]) {
+    if (!map || !activeReplay) {
       if (replayMarkerRef.current) {
         replayMarkerRef.current.remove();
         replayMarkerRef.current = null;
+        replayElRef.current = null;
+      }
+      if (map && map.isStyleLoaded()) {
+        if (map.getLayer('replay-trail-line')) map.removeLayer('replay-trail-line');
+        if (map.getSource('replay-trail')) map.removeSource('replay-trail');
       }
       return;
     }
-    const pt = track[replayIndex];
+
     if (!replayMarkerRef.current) {
       const el = document.createElement('div');
-      el.className = 'w-8 h-8 rounded-full bg-amber-500/90 border-2 border-white shadow-xl flex items-center justify-center text-base pointer-events-none';
-      el.textContent = '⛵';
+      el.className = 'w-9 h-9 rounded-full bg-amber-500/95 border-2 border-white shadow-2xl flex items-center justify-center text-base pointer-events-none';
+      replayElRef.current = el;
       replayMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([pt.longitude, pt.latitude])
+        .setLngLat(activeReplay.lngLat)
         .addTo(map);
     } else {
-      replayMarkerRef.current.setLngLat([pt.longitude, pt.latitude]);
+      replayMarkerRef.current.setLngLat(activeReplay.lngLat);
     }
-  }, [replayIndex, track, layer]);
+    if (replayElRef.current) {
+      replayElRef.current.textContent = SEGMENT_ICONS[activeReplay.mode] || '⛵';
+      replayElRef.current.style.backgroundColor =
+        activeReplay.mode === 'ashore' ? '#f97316' : (activeReplay.mode === 'sail' ? '#10b981' : '#3b82f6');
+    }
+
+    if (map.isStyleLoaded() && activeReplay.trailCoordinates.length >= 2) {
+      const trailData: any = {
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: activeReplay.trailCoordinates },
+        properties: {},
+      };
+      const existing = map.getSource('replay-trail') as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(trailData);
+      } else {
+        map.addSource('replay-trail', { type: 'geojson', data: trailData });
+        map.addLayer({
+          id: 'replay-trail-line',
+          type: 'line',
+          source: 'replay-trail',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#facc15', 'line-width': 5, 'line-opacity': 0.9 },
+        });
+      }
+    }
+
+    if (followCam && replayPlaying) {
+      const now = performance.now();
+      if (now - lastCamPanRef.current > 350) {
+        lastCamPanRef.current = now;
+        map.easeTo({ center: activeReplay.lngLat, duration: 300, essential: true });
+      }
+    }
+  }, [replayProgress, track, layer, followCam, replayPlaying]);
 
   useEffect(() => {
     return () => {
@@ -560,7 +627,7 @@ export default function MapPage() {
         mapRef.current.on('load', onMapLoad);
       }
     }
-  }, [layer, track]);
+  }, [layer, track, showAshore]);
 
   // 6. Draw HTML markers for logbook entries and wind vectors
   useEffect(() => {
@@ -606,11 +673,16 @@ export default function MapPage() {
         `;
       }
 
-      // 2. Main Marker Body (consistent categories with /logbook/new)
+      // 2. Main Marker Body (consistent categories with /logbook/new + excursion)
       const isIncident = entry.category === 'incident' || entry.category === 'safety';
       const isAnchor = entry.category === 'anchor' || entry.category === 'port';
-      const markerChar = isIncident ? '🚨' : (isAnchor ? '⚓' : '📖');
-      const markerBg = isIncident ? 'bg-red-500/20 border-red-500' : 'bg-blue-500/20 border-blue-500';
+      const isExcursion = entry.category === 'excursion';
+      const markerChar = isIncident ? '🚨' : (isExcursion ? '🥾' : (isAnchor ? '⚓' : '📖'));
+      const markerBg = isIncident
+        ? 'bg-red-500/20 border-red-500'
+        : isExcursion
+          ? 'bg-orange-500/25 border-orange-400'
+          : 'bg-blue-500/20 border-blue-500';
 
       el.innerHTML = `
         ${windArrowHtml}
@@ -664,18 +736,20 @@ export default function MapPage() {
       markersRef.current.push(marker);
     });
 
-    // Draw EXIF GPS photo markers using safe DOM API + textContent
+    // Draw EXIF/ISO6709 GPS photo & video markers using safe DOM API + textContent
     photos.forEach((photo) => {
       if (typeof photo.gps_latitude !== 'number' || typeof photo.gps_longitude !== 'number') return;
+      const isVid = photo.type === 'video';
       const pEl = document.createElement('div');
-      pEl.className = 'w-7 h-7 flex items-center justify-center rounded-full border-2 border-emerald-400 bg-slate-900/90 shadow-lg text-sm cursor-pointer hover:scale-110 transition';
-      pEl.textContent = '📷';
+      pEl.className = `w-7 h-7 flex items-center justify-center rounded-full border-2 ${isVid ? 'border-purple-400' : 'border-emerald-400'} bg-slate-900/90 shadow-lg text-sm cursor-pointer hover:scale-110 transition`;
+      pEl.textContent = isVid ? '🎬' : '📷';
 
       const popupEl = document.createElement('div');
-      popupEl.className = 'bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1 shadow-2xl';
+      popupEl.className = 'bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1.5 shadow-2xl';
       const titleEl = document.createElement('div');
-      titleEl.className = 'font-bold text-emerald-300';
-      titleEl.textContent = photo.caption || 'Fotografie z plavby';
+      titleEl.className = isVid ? 'font-bold text-purple-300' : 'font-bold text-emerald-300';
+      const durStr = isVid ? formatVideoDuration(photo.duration_s) : '';
+      titleEl.textContent = `${photo.caption || (isVid ? 'Video z plavby' : 'Fotografie z plavby')}${durStr ? ` (${durStr})` : ''}`;
       const coordEl = document.createElement('div');
       coordEl.className = 'font-mono text-[10px] text-slate-400';
       coordEl.textContent = formatCoords(photo.gps_latitude, photo.gps_longitude, 5);
@@ -685,6 +759,18 @@ export default function MapPage() {
         timeEl.className = 'text-[10px] text-slate-400';
         timeEl.textContent = parseDateSafely(photo.taken_at).toLocaleString('cs-CZ');
         popupEl.appendChild(timeEl);
+      }
+      if (token) {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'mt-1 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold text-white';
+        openBtn.textContent = isVid ? '▶ Přehrát video' : '🔍 Otevřít fotku';
+        openBtn.addEventListener('click', () => {
+          void mediaApi.fetchBlobUrl(photo.url, token).then((blobUrl) => {
+            setMediaLightbox({ item: photo, url: blobUrl });
+          }).catch(() => {});
+        });
+        popupEl.appendChild(openBtn);
       }
 
       const pMarker = new maplibregl.Marker({ element: pEl })
@@ -758,87 +844,77 @@ export default function MapPage() {
     });
   }, [plannedRoutes, showPlannedRoute, layer]);
 
-  // Method to redraw the GPS track line and dots
+  // Method to redraw segmented GPS track lines (sail / motor / stationary / ashore) and dots
   const updateMapData = (map: any, points: GpsPoint[]) => {
     if (!map || !map.isStyleLoaded()) return;
 
-    // Clean old layers and source if any
-    if (map.getLayer('track-line')) map.removeLayer('track-line');
-    if (map.getLayer('track-points')) map.removeLayer('track-points');
+    for (const lid of ['track-sail', 'track-motor', 'track-stationary', 'track-ashore', 'track-line', 'track-points']) {
+      if (map.getLayer(lid)) map.removeLayer(lid);
+    }
     if (map.getSource('track')) map.removeSource('track');
 
     const validPoints = points.filter(p => typeof p.latitude === 'number' && typeof p.longitude === 'number');
     if (validPoints.length === 0) return;
-    const coordinates = validPoints.map(p => [p.longitude, p.latitude]);
 
-    const geojson: any = {
-      type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          geometry: {
-            type: 'LineString',
-            coordinates: coordinates
-          },
-          properties: {}
-        },
-        ...validPoints.map((p, i) => ({
-          type: 'Feature',
-          geometry: {
-            type: 'Point',
-            coordinates: [p.longitude, p.latitude]
-          },
-          properties: {
-            index: i + 1,
-            speed: p.speed,
-            course: p.course,
-            timestamp: p.timestamp
-          }
-        }))
-      ]
-    };
+    const geojson = buildSegmentedTrackGeoJson(validPoints, { showAshore });
+    map.addSource('track', { type: 'geojson', data: geojson as any });
 
-    map.addSource('track', {
-      type: 'geojson',
-      data: geojson
-    });
-
-    // Draw lines
     map.addLayer({
-      id: 'track-line',
+      id: 'track-sail',
       type: 'line',
       source: 'track',
-      filter: ['==', '$type', 'LineString'],
-      layout: {
-        'line-join': 'round',
-        'line-cap': 'round'
-      },
-      paint: {
-        'line-color': '#2563eb', // blue-600
-        'line-width': 4
-      }
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'sail']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.sail, 'line-width': 4 },
     });
-
-    // Draw individual points (nodes)
+    map.addLayer({
+      id: 'track-motor',
+      type: 'line',
+      source: 'track',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'motor']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.motor, 'line-width': 4 },
+    });
+    map.addLayer({
+      id: 'track-stationary',
+      type: 'line',
+      source: 'track',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'stationary']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.stationary, 'line-width': 3 },
+    });
+    map.addLayer({
+      id: 'track-ashore',
+      type: 'line',
+      source: 'track',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'ashore']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.ashore, 'line-width': 3, 'line-dasharray': [2, 2] },
+    });
     map.addLayer({
       id: 'track-points',
       type: 'circle',
       source: 'track',
       filter: ['==', '$type', 'Point'],
       paint: {
-        'circle-radius': 6,
-        'circle-color': '#ef4444', // red-500
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#ffffff'
-      }
+        'circle-radius': 4.5,
+        'circle-color': [
+          'match', ['get', 'mode'],
+          'sail', SEGMENT_COLORS.sail,
+          'stationary', SEGMENT_COLORS.stationary,
+          'ashore', SEGMENT_COLORS.ashore,
+          '#ef4444',
+        ],
+        'circle-stroke-width': 1.5,
+        'circle-stroke-color': '#ffffff',
+      },
     });
 
-    // Fit bounds only on initial load for the selected vessel so polling never resets zoom/pan
+    const coordinates = validPoints.map(p => [p.longitude, p.latitude]);
     if (coordinates.length > 0 && !hasFittedBoundsRef.current) {
       const bounds = coordinates.reduce((acc, coord) => {
         return acc.extend(coord as [number, number]);
       }, new maplibregl.LngLatBounds(coordinates[0] as [number, number], coordinates[0] as [number, number]));
-
       map.fitBounds(bounds, { padding: 50, maxZoom: 14 });
       hasFittedBoundsRef.current = true;
     }
@@ -873,11 +949,11 @@ export default function MapPage() {
     return R * c;
   };
 
-  // Compute stats
-  const speeds = track.map(p => p.speed).filter((s): s is number => s !== null && s !== undefined);
-  const avgSpeed = speeds.length > 0 ? speeds.reduce((sum, s) => sum + s, 0) / speeds.length : 0;
-  const maxSpeed = speeds.length > 0 ? Math.max(...speeds) : 0;
-  const distance = calculateDistanceNM(track);
+  // Compute split sea vs. ashore stats
+  const splitStats = computeSplitTrackStats(track);
+  const distance = splitStats.seaDistanceNm;
+  const avgSpeed = splitStats.avgSeaSpeedKn;
+  const maxSpeed = splitStats.maxSeaSpeedKn;
 
   // Focus the map on a specific point in the sidebar
   const handlePointClick = (point: GpsPoint) => {
@@ -1121,6 +1197,18 @@ export default function MapPage() {
             🧭 Plán ({plannedRoutes[0].total_distance_nm.toFixed(1)} NM)
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setShowAshore((v) => !v)}
+          className={`px-3 py-1.5 rounded text-xs font-semibold border transition ${
+            showAshore
+              ? 'bg-orange-950/60 text-orange-200 border-orange-500/40'
+              : 'bg-slate-800 text-slate-400 border-slate-700'
+          }`}
+          title="Zobrazit/skrýt trasy výletů na břehu"
+        >
+          🥾 Výlety ({splitStats.ashoreDistanceKm.toFixed(1)} km)
+        </button>
         <Link
           href="/routes"
           className="px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-cyan-300 hover:bg-slate-700 border border-cyan-500/30 transition"
@@ -1155,14 +1243,50 @@ export default function MapPage() {
             </div>
           )}
 
-          {/* Time-Travel Replay Bar */}
+          {/* Story Overlay Card during Cinematic Replay */}
+          {activeReplay && activeStory && (
+            <div className="absolute bottom-16 left-3 right-3 sm:right-auto z-10 bg-slate-900/95 backdrop-blur border border-amber-500/40 rounded-xl px-3.5 py-2.5 shadow-2xl max-w-[calc(100%-24px)] sm:w-[380px] text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-amber-300 font-semibold">
+                <span>{SEGMENT_ICONS[activeReplay.mode]} {SEGMENT_LABELS_CS[activeReplay.mode]}</span>
+                <span className="font-mono text-slate-300">
+                  {new Date(activeReplay.timestampMs).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}
+                  {activeReplay.depthM !== null ? ` · ${activeReplay.depthM} m` : ''}
+                </span>
+              </div>
+              {activeStory.kind === 'media' ? (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-slate-100 font-medium line-clamp-2">
+                    {activeStory.item.type === 'video' ? '🎬 ' : '📷 '}
+                    {activeStory.item.caption || (activeStory.item.type === 'video' ? 'Video z plavby' : 'Fotografie z plavby')}
+                  </p>
+                  {token && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void mediaApi.fetchBlobUrl(activeStory.item.url, token).then((u) => {
+                          setMediaLightbox({ item: activeStory.item as MediaItem, url: u });
+                        }).catch(() => {});
+                      }}
+                      className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-[10px] font-semibold text-white shrink-0"
+                    >
+                      Otevřít
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="text-slate-200 line-clamp-2">{activeStory.item.notes || 'Záznam z plavby'}</p>
+              )}
+            </div>
+          )}
+
+          {/* Cinematic 60fps Replay Bar */}
           {track.length > 1 && (
-            <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl px-3 py-2 shadow-2xl flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)] sm:w-[430px]">
+            <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-10 bg-slate-900/95 backdrop-blur border border-slate-700 rounded-xl px-3 py-2 shadow-2xl flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)] sm:w-[480px]">
               <button
                 type="button"
                 onClick={() => {
-                  if (replayIndex === null || replayIndex >= track.length - 1) {
-                    setReplayIndex(0);
+                  if (replayProgress === null || replayProgress >= track.length - 1) {
+                    setReplayProgress(0);
                     setReplayPlaying(true);
                   } else {
                     setReplayPlaying((p) => !p);
@@ -1175,39 +1299,55 @@ export default function MapPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : 1))}
+                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : s === 20 ? 60 : 1))}
                 className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-mono font-semibold shrink-0"
                 title="Rychlost přehrávání"
               >
                 {replaySpeed}×
               </button>
+              <button
+                type="button"
+                onClick={() => setFollowCam((v) => !v)}
+                className={`px-2 py-1 rounded border text-[11px] font-semibold shrink-0 transition ${
+                  followCam ? 'bg-amber-600/80 border-amber-400 text-white' : 'bg-slate-800 border-slate-600 text-slate-300'
+                }`}
+                title="Automaticky sledovat kamerou"
+              >
+                🎥
+              </button>
               <input
                 type="range"
                 min={0}
                 max={track.length - 1}
-                value={replayIndex ?? track.length - 1}
+                step={0.05}
+                value={replayProgress ?? track.length - 1}
                 onChange={(e) => {
                   setReplayPlaying(false);
-                  setReplayIndex(Number(e.target.value));
+                  setReplayProgress(Number(e.target.value));
                 }}
                 aria-label="Časová osa plavby"
                 className="flex-1 min-w-[90px] accent-amber-400"
               />
               <div className="text-[10px] font-mono text-slate-300 shrink-0">
                 {(() => {
-                  const pt = track[replayIndex ?? track.length - 1];
+                  if (activeReplay) {
+                    const t = new Date(activeReplay.timestampMs).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+                    const spd = activeReplay.speedKn !== null ? ` · ${activeReplay.speedKn.toFixed(1)} kn` : '';
+                    return `${SEGMENT_ICONS[activeReplay.mode]} ${t}${spd}`;
+                  }
+                  const pt = track[track.length - 1];
                   if (!pt) return '';
                   const t = parseDateSafely(pt.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
                   const spd = typeof pt.speed === 'number' ? ` · ${pt.speed.toFixed(1)} kn` : '';
                   return `${t}${spd}`;
                 })()}
               </div>
-              {replayIndex !== null && (
+              {replayProgress !== null && (
                 <button
                   type="button"
                   onClick={() => {
                     setReplayPlaying(false);
-                    setReplayIndex(null);
+                    setReplayProgress(null);
                   }}
                   className="text-slate-400 hover:text-white text-xs font-bold px-1 shrink-0"
                   title="Zpět na živou pozici"
@@ -1215,6 +1355,31 @@ export default function MapPage() {
                   ✕
                 </button>
               )}
+            </div>
+          )}
+
+          {mediaLightbox && (
+            <div
+              className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4"
+              onClick={() => { URL.revokeObjectURL(mediaLightbox.url); setMediaLightbox(null); }}
+            >
+              <div className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                {mediaLightbox.item.type === 'video' ? (
+                  <video src={mediaLightbox.url} controls playsInline className="max-h-[80vh] max-w-full rounded-lg bg-black" />
+                ) : (
+                  <img src={mediaLightbox.url} alt={mediaLightbox.item.caption || 'Médium'} className="max-h-[80vh] w-auto rounded-lg" />
+                )}
+                <div className="flex items-center gap-4 text-xs text-slate-200">
+                  <span>{mediaLightbox.item.caption || ''}</span>
+                  <button
+                    type="button"
+                    onClick={() => { URL.revokeObjectURL(mediaLightbox.url); setMediaLightbox(null); }}
+                    className="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded"
+                  >
+                    Zavřít
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -1266,13 +1431,25 @@ export default function MapPage() {
               📈 Statistiky trasy
             </h2>
 
+            <div className="flex flex-wrap gap-2 text-[10px] mb-2.5 text-slate-300">
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1 rounded bg-emerald-500" /> Plachty</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1 rounded bg-blue-500" /> Motor</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1 rounded bg-amber-500" /> Kotva</span>
+              <span className="inline-flex items-center gap-1"><span className="w-2.5 h-1 rounded bg-orange-500" /> Výlet</span>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-slate-900/60 rounded border border-slate-700/50 p-2.5">
-                <p className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Vzdálenost</p>
+                <p className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Plavba (moře)</p>
                 <p className="text-slate-100 text-base font-bold mt-0.5">
                   {distance.toFixed(2)} <span className="text-xs font-normal text-slate-400">NM</span>
                 </p>
               </div>
+              {splitStats.ashoreDistanceKm > 0 && (
+                <div className="col-span-2 bg-orange-950/30 rounded border border-orange-700/40 p-2 flex items-center justify-between text-xs">
+                  <span className="text-orange-200 font-semibold">🥾 Výlety na břehu</span>
+                  <span className="font-mono font-bold text-orange-100">{splitStats.ashoreDistanceKm.toFixed(2)} km</span>
+                </div>
+              )}
               <div className="bg-slate-900/60 rounded border border-slate-700/50 p-2.5">
                 <p className="text-slate-400 text-[10px] uppercase font-bold tracking-wider">Prům. rychlost</p>
                 <p className="text-slate-100 text-base font-bold mt-0.5">

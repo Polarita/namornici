@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.config import settings
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, ensure_schema_columns
 from app.models import Logbook, Vessel, VesselTracker
 from app.services.audit_service import register_audit_listeners
 from app.services.tracking_service import poll_garmin_tracker, utcnow_naive
@@ -97,6 +97,7 @@ async def run_worker_cycle() -> None:
 async def main() -> None:
     register_audit_listeners()
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()

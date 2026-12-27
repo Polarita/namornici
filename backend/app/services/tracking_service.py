@@ -167,6 +167,9 @@ def serialize_gps_point(point: GpsPoint) -> Dict[str, Any]:
         "course": float(point.course) if point.course is not None else None,
         "altitude": float(point.altitude) if point.altitude is not None else None,
         "source": point.source or "gps",
+        "terrain": point.terrain,
+        "activity_mode": point.activity_mode,
+        "water_depth_m": float(point.water_depth_m) if point.water_depth_m is not None else None,
     }
 
 
@@ -186,6 +189,9 @@ def ingest_gps_point(
     altitude: Optional[float] = None,
     source: str = "tracker",
     raw_nmea: Optional[str] = None,
+    terrain: Optional[str] = None,
+    activity_mode: Optional[str] = None,
+    water_depth_m: Optional[float] = None,
     publish_sse: bool = True,
 ) -> Tuple[GpsPoint, bool]:
     """Validate, deduplicate (±2s & <1e-5°), compute fallback SOG/COG, persist, and optionally emit SSE."""
@@ -252,6 +258,9 @@ def ingest_gps_point(
         altitude=clean_alt,
         source=(source or "tracker")[:50],
         raw_nmea=raw_nmea,
+        terrain=terrain,
+        activity_mode=activity_mode,
+        water_depth_m=water_depth_m,
     )
     db.add(point)
     db.flush()

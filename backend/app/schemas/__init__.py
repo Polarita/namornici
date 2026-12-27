@@ -225,6 +225,9 @@ class GpsPointResponse(BaseModel):
     course: Optional[float] = None
     altitude: Optional[float] = None
     source: Optional[str] = None
+    terrain: Optional[str] = None
+    activity_mode: Optional[str] = None
+    water_depth_m: Optional[float] = None
 
 
 # ── AI ────────────────────────────────────────────────
@@ -607,6 +610,8 @@ class MediaItemResponse(BaseModel):
     caption: Optional[str] = None
     taken_at: Optional[str] = None
     camera: Optional[str] = None
+    duration_s: Optional[float] = None
+    ai_captioned: Optional[bool] = False
     created_at: Optional[datetime] = None
 
 

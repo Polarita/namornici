@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.database import engine, Base, SessionLocal
+from app.database import engine, Base, SessionLocal, ensure_schema_columns
 from app.services.seed_modules import seed_default_modules
 from app.services.audit_service import register_audit_listeners
 from app.api.v1 import (
@@ -23,6 +23,7 @@ register_audit_listeners()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     db = SessionLocal()
     try:
         seed_default_modules(db)

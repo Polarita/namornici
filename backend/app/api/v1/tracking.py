@@ -23,6 +23,7 @@ from app.schemas import (
     VesselTelemetryResponse,
 )
 from app.services.sse_hub import format_sse, tracking_hub
+from app.services.terrain_service import classify_point_terrain_fast
 from app.services.tracking_service import (
     authenticate_tracker,
     generate_tracking_token,
@@ -277,6 +278,7 @@ async def ingest_owntracks(
     altitude = _parse_float(payload.get("alt"))
     ts = parse_timestamp_utc(payload.get("tst"))
 
+    t_info = await classify_point_terrain_fast(lat, lon, altitude_m=altitude)
     point, created = ingest_gps_point(
         db,
         vessel_id=tracker.vessel_id,
@@ -287,6 +289,8 @@ async def ingest_owntracks(
         course=course,
         altitude=altitude,
         source="owntracks",
+        terrain=t_info.get("terrain"),
+        water_depth_m=t_info.get("water_depth_m"),
         publish_sse=False,
     )
     db.commit()
@@ -334,6 +338,7 @@ async def _handle_osmand(request: Request, db: Session):
     altitude = _parse_float(params.get("altitude") if params.get("altitude") is not None else params.get("alt"))
     ts = parse_timestamp_utc(params.get("timestamp"))
 
+    t_info = await classify_point_terrain_fast(lat, lon, altitude_m=altitude)
     point, created = ingest_gps_point(
         db,
         vessel_id=tracker.vessel_id,
@@ -344,6 +349,8 @@ async def _handle_osmand(request: Request, db: Session):
         course=course,
         altitude=altitude,
         source="osmand",
+        terrain=t_info.get("terrain"),
+        water_depth_m=t_info.get("water_depth_m"),
         publish_sse=False,
     )
     db.commit()
@@ -496,6 +503,9 @@ async def ingest_signalk(
     point = None
     point_created = False
     if has_pos:
+        t_info = await classify_point_terrain_fast(
+            parsed["latitude"], parsed["longitude"], altitude_m=parsed.get("altitude")
+        )
         point, point_created = ingest_gps_point(
             db,
             vessel_id=tracker.vessel_id,
@@ -506,6 +516,8 @@ async def ingest_signalk(
             course=parsed.get("course"),
             altitude=parsed.get("altitude"),
             source="signalk",
+            terrain=t_info.get("terrain"),
+            water_depth_m=t_info.get("water_depth_m"),
             publish_sse=False,
         )
 

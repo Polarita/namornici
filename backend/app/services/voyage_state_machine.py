@@ -13,15 +13,16 @@ from app.services.ai_service import (
     generate_evening_chronicle,
     generate_hourly_log_entry,
     generate_morning_weather_briefing,
+    generate_shore_excursion_entry,
     generate_state_transition_entry,
 )
 from app.services.auto_logbook import get_location_details
 from app.services.marine_weather_service import fetch_marine_and_weather
+from app.services.terrain_service import MARINA_PLACE_TYPES, classify_point_terrain
 from app.services.tracking_service import haversine_meters
 
 logger = logging.getLogger(__name__)
 PRAGUE_TZ = ZoneInfo("Europe/Prague")
-MARINA_PLACE_TYPES = frozenset({"marina", "harbour", "port"})
 
 
 def _utcnow_naive() -> datetime:
@@ -46,6 +47,9 @@ def classify_vessel_state(
     wind_speed_kn: Optional[float],
     wind_dir_deg: Optional[float],
     prev_state: str = "UNKNOWN",
+    terrain: str = "unknown",
+    is_inland_place: bool = False,
+    altitude_m: Optional[float] = None,
 ) -> str:
     """Classify vessel state with hysteresis to avoid flapping."""
     if not recent_points:
@@ -67,10 +71,6 @@ def classify_vessel_state(
     else:
         avg_speed = 0.0
 
-    # Active anchor dominates low-speed classification
-    if active_anchor and avg_speed < 0.8:
-        return "ANCHORED"
-
     # Compute spatial dispersion over the last 10 minutes
     latest_ts = pts[-1].timestamp
     window_pts = [p for p in pts if (latest_ts - p.timestamp).total_seconds() <= 600] or pts[-3:]
@@ -80,6 +80,23 @@ def classify_vessel_state(
         d = haversine_meters(ref.latitude, ref.longitude, p.latitude, p.longitude)
         if d > max_spread_m:
             max_spread_m = d
+
+    # Marina exception: moored boat near pier stays MOORED even if 40m mesh touches dock
+    if (
+        (place_type or "").lower() in MARINA_PLACE_TYPES
+        and avg_speed < 0.6
+        and max_spread_m < 60.0
+        and (altitude_m is None or altitude_m <= 10.0)
+    ):
+        return "MOORED"
+
+    # Land detection (ASHORE): crew walking/driving ashore with tracker
+    if terrain == "land" or is_inland_place or (altitude_m is not None and altitude_m > 15.0):
+        return "ASHORE"
+
+    # Active anchor dominates low-speed water classification
+    if active_anchor and avg_speed < 0.8:
+        return "ANCHORED"
 
     if avg_speed < 0.6 and max_spread_m < 60.0:
         if (place_type or "").lower() in MARINA_PLACE_TYPES:
@@ -151,17 +168,31 @@ def compute_day_stats(db: Session, logbook: Logbook, target_date_prague: date) -
         .order_by(LogEntry.timestamp)
     ).scalars().all()
 
-    total_m = 0.0
+    sea_m = 0.0
+    ashore_m = 0.0
+    ashore_points_count = 0
+    for p in gps_points:
+        if p.terrain == "land" or p.activity_mode == "ASHORE":
+            ashore_points_count += 1
     for i in range(1, len(gps_points)):
-        total_m += haversine_meters(
-            gps_points[i - 1].latitude,
-            gps_points[i - 1].longitude,
-            gps_points[i].latitude,
-            gps_points[i].longitude,
-        )
-    speeds = [float(p.speed) for p in gps_points if p.speed is not None and math.isfinite(float(p.speed))]
-    avg_speed = sum(speeds) / len(speeds) if speeds else 0.0
-    max_speed = max(speeds) if speeds else 0.0
+        p_prev, p_cur = gps_points[i - 1], gps_points[i]
+        seg_m = haversine_meters(p_prev.latitude, p_prev.longitude, p_cur.latitude, p_cur.longitude)
+        if (
+            p_prev.terrain == "land"
+            or p_cur.terrain == "land"
+            or p_prev.activity_mode == "ASHORE"
+            or p_cur.activity_mode == "ASHORE"
+        ):
+            ashore_m += seg_m
+        else:
+            sea_m += seg_m
+    sea_speeds = [
+        float(p.speed)
+        for p in gps_points
+        if p.speed is not None and math.isfinite(float(p.speed)) and p.terrain != "land" and p.activity_mode != "ASHORE"
+    ]
+    avg_speed = sum(sea_speeds) / len(sea_speeds) if sea_speeds else 0.0
+    max_speed = max(sea_speeds) if sea_speeds else 0.0
 
     summary_lines = []
     for e in entries[:15]:
@@ -172,7 +203,9 @@ def compute_day_stats(db: Session, logbook: Logbook, target_date_prague: date) -
 
     return {
         "date": target_date_prague.isoformat(),
-        "distance_nm": round(total_m / 1852.0, 2),
+        "distance_nm": round(sea_m / 1852.0, 2),
+        "ashore_distance_km": round(ashore_m / 1000.0, 2),
+        "ashore_points_count": ashore_points_count,
         "avg_speed_kn": round(avg_speed, 1),
         "max_speed_kn": round(max_speed, 1),
         "gps_points_count": len(gps_points),
@@ -184,6 +217,8 @@ def compute_day_stats(db: Session, logbook: Logbook, target_date_prague: date) -
 
 
 def _category_for_state(state: str) -> str:
+    if state == "ASHORE":
+        return "excursion"
     if state in ("MOORED", "ANCHORED"):
         return "anchor" if state == "ANCHORED" else "port"
     if state == "UNDERWAY_MOTOR":
@@ -199,6 +234,7 @@ async def evaluate_vessel_automation(
     now_utc: Optional[datetime] = None,
     weather_fetcher: Optional[Callable[[float, float], Awaitable[Optional[Dict[str, Any]]]]] = None,
     geocode_fetcher: Optional[Callable[[float, float], Awaitable[Dict[str, Any]]]] = None,
+    terrain_fetcher: Optional[Callable[..., Awaitable[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Evaluate vessel state transitions, storm alerts, periodic logs, chronicle & morning briefing."""
     now = _to_utc_naive(now_utc) if now_utc else _utcnow_naive()
@@ -236,10 +272,27 @@ async def evaluate_vessel_automation(
 
     w_fn = weather_fetcher or fetch_marine_and_weather
     g_fn = geocode_fetcher or get_location_details
+    t_fn = terrain_fetcher or classify_point_terrain
 
     # Only fetch external weather/geocoding when we actually need it (keeps loops fast)
     weather = await w_fn(lat, lng) or {}
-    loc_info = await g_fn(lat, lng) if (len(recent_points) >= 2 or active_anchor) else {"display_name": "otevřené moře", "place_name": "", "place_type": "open_sea"}
+    loc_info = (
+        await g_fn(lat, lng)
+        if (len(recent_points) >= 2 or active_anchor)
+        else {"display_name": "otevřené moře", "place_name": "", "place_type": "open_sea", "is_inland_place": False, "locality": ""}
+    )
+    alt_val = float(latest_point.altitude) if latest_point.altitude is not None else None
+    if latest_point.terrain in ("water", "land"):
+        terrain_info = {
+            "terrain": latest_point.terrain,
+            "water_depth_m": latest_point.water_depth_m,
+            "source": "stored",
+        }
+    else:
+        terrain_info = await t_fn(lat, lng, altitude_m=alt_val, place_info=loc_info)
+        latest_point.terrain = terrain_info.get("terrain")
+        if terrain_info.get("water_depth_m") is not None:
+            latest_point.water_depth_m = terrain_info.get("water_depth_m")
 
     old_state = state_row.state or "UNKNOWN"
     new_state = old_state
@@ -251,7 +304,18 @@ async def evaluate_vessel_automation(
             wind_speed_kn=weather.get("wind_speed"),
             wind_dir_deg=weather.get("wind_direction_deg"),
             prev_state=old_state,
+            terrain=terrain_info.get("terrain", "unknown"),
+            is_inland_place=bool(loc_info.get("is_inland_place", False)),
+            altitude_m=alt_val,
         )
+
+    # Backfill activity_mode / terrain on latest point and unclassified recent points
+    latest_point.activity_mode = new_state
+    for rp in recent_points:
+        if rp.activity_mode is None:
+            rp.activity_mode = new_state
+        if rp.terrain is None and terrain_info.get("terrain") in ("water", "land"):
+            rp.terrain = terrain_info.get("terrain")
 
     # 1. State transition event-driven log entry
     if new_state != old_state:
@@ -287,7 +351,7 @@ async def evaluate_vessel_automation(
                 wind_speed=weather.get("wind_speed"),
                 pressure=weather.get("pressure"),
                 temperature=weather.get("temperature"),
-                sea_state=weather.get("sea_state"),
+                sea_state=None if new_state == "ASHORE" else weather.get("sea_state"),
                 notes=text,
                 category=_category_for_state(new_state),
                 created_at=now,
@@ -320,9 +384,50 @@ async def evaluate_vessel_automation(
         state_row.last_pressure_alert_at = now
         actions.append("entry:pressure_alert")
 
-    # 3. Periodic underway log entry
+    # 3. Periodic underway or moving shore excursion log entry
     interval_sec = max(15, int(state_row.hourly_interval_min or 60)) * 60
     if (
+        state_row.auto_log_enabled
+        and logbook.status == "active"
+        and state_row.state == "ASHORE"
+        and len(recent_points) >= 2
+        and (state_row.last_auto_entry_at is None or (now - state_row.last_auto_entry_at).total_seconds() >= interval_sec)
+    ):
+        ref_pt = recent_points[0]
+        spread_m = max(
+            (haversine_meters(ref_pt.latitude, ref_pt.longitude, p.latitude, p.longitude) for p in recent_points[1:]),
+            default=0.0,
+        )
+        if spread_m > 80.0:
+            ex_dist_m = sum(
+                haversine_meters(recent_points[i - 1].latitude, recent_points[i - 1].longitude, recent_points[i].latitude, recent_points[i].longitude)
+                for i in range(1, len(recent_points))
+            )
+            text, _ = await generate_shore_excursion_entry(
+                vessel_name=vessel.name,
+                time_str=time_str,
+                lat=lat,
+                lng=lng,
+                location_info=loc_info,
+                distance_km=round(ex_dist_m / 1000.0, 2),
+                altitude_m=alt_val,
+                weather_snapshot=weather,
+            )
+            db.add(LogEntry(
+                logbook_id=logbook.id,
+                timestamp=now,
+                latitude=lat,
+                longitude=lng,
+                pressure=weather.get("pressure"),
+                temperature=weather.get("temperature"),
+                sea_state=None,
+                notes=text,
+                category="excursion",
+                created_at=now,
+            ))
+            state_row.last_auto_entry_at = now
+            actions.append("entry:excursion")
+    elif (
         state_row.auto_log_enabled
         and logbook.status == "active"
         and state_row.state in ("UNDERWAY_SAIL", "UNDERWAY_MOTOR")

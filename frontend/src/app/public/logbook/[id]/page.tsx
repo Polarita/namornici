@@ -3,10 +3,20 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { publicApi, routesApi, PlannedRoute } from '@/lib/api';
+import { publicApi, routesApi, MediaItem, PlannedRoute } from '@/lib/api';
 import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { API_BASE } from '@/lib/paths';
 import { formatCoords } from '@/lib/units';
+import {
+  buildSegmentedTrackGeoJson,
+  computeSplitTrackStats,
+  findActiveStoryItem,
+  formatVideoDuration,
+  interpolateReplayAt,
+  SEGMENT_COLORS,
+  SEGMENT_ICONS,
+  SEGMENT_LABELS_CS,
+} from '@/lib/track-segments';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -17,6 +27,9 @@ interface GpsPoint {
   speed: number | null;
   course: number | null;
   timestamp: string;
+  terrain?: string | null;
+  activity_mode?: string | null;
+  water_depth_m?: number | null;
 }
 
 interface Logbook {
@@ -63,13 +76,20 @@ export default function PublicLogbookViewPage() {
   const [loading, setLoading] = useState(true);
   const [layer, setLayer] = useState<MapLayerId>('openwaters');
   const [publicRoutes, setPublicRoutes] = useState<PlannedRoute[]>([]);
+  const [publicMedia, setPublicMedia] = useState<MediaItem[]>([]);
+  const [showAshore, setShowAshore] = useState(true);
+  const [lightboxMedia, setLightboxMedia] = useState<MediaItem | null>(null);
   const [mounted, setMounted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
-  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [replayProgress, setReplayProgress] = useState<number | null>(null);
   const [replayPlaying, setReplayPlaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20 | 60>(5);
+  const [followCam, setFollowCam] = useState(true);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const replayElRef = useRef<HTMLDivElement | null>(null);
+  const mediaMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const lastCamPanRef = useRef<number>(0);
   const hasFittedBoundsRef = useRef(false);
   const prevLayerRef = useRef<MapLayerId>('openwaters');
 
@@ -93,6 +113,7 @@ export default function PublicLogbookViewPage() {
 
         const entriesData = await publicApi.listEntries(logbookId);
         setEntries(entriesData as unknown as LogEntry[]);
+        publicApi.listMedia(logData.id).then(setPublicMedia).catch(() => setPublicMedia([]));
 
         try {
           const gpsData = await publicApi.getGpsTrack(logData.id);
@@ -116,24 +137,37 @@ export default function PublicLogbookViewPage() {
 
   const drawPublicRoute = (map: any, pts: GpsPoint[]) => {
     if (!map || !map.isStyleLoaded() || pts.length === 0) return;
-    if (map.getLayer('route')) map.removeLayer('route');
+    for (const lid of ['route', 'pub-sail', 'pub-motor', 'pub-stationary', 'pub-ashore']) {
+      if (map.getLayer(lid)) map.removeLayer(lid);
+    }
     if (map.getSource('route')) map.removeSource('route');
-    const coordinates = pts.map(p => [p.longitude, p.latitude]);
-    map.addSource('route', {
-      type: 'geojson',
-      data: {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates },
-      },
+    const geojson = buildSegmentedTrackGeoJson(pts, { showAshore });
+    map.addSource('route', { type: 'geojson', data: geojson as any });
+    map.addLayer({
+      id: 'pub-sail', type: 'line', source: 'route',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'sail']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.sail, 'line-width': 4 },
     });
     map.addLayer({
-      id: 'route',
-      type: 'line',
-      source: 'route',
+      id: 'pub-motor', type: 'line', source: 'route',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'motor']],
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '#7170ff', 'line-width': 4 },
     });
+    map.addLayer({
+      id: 'pub-stationary', type: 'line', source: 'route',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'stationary']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.stationary, 'line-width': 3 },
+    });
+    map.addLayer({
+      id: 'pub-ashore', type: 'line', source: 'route',
+      filter: ['all', ['==', '$type', 'LineString'], ['==', ['get', 'mode'], 'ashore']],
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': SEGMENT_COLORS.ashore, 'line-width': 3, 'line-dasharray': [2, 2] },
+    });
+    const coordinates = pts.map(p => [p.longitude, p.latitude]);
     if (!hasFittedBoundsRef.current) {
       const bounds = coordinates.reduce(
         (acc, coord) => acc.extend(coord as [number, number]),
@@ -169,7 +203,7 @@ export default function PublicLogbookViewPage() {
     if (map.isStyleLoaded()) {
       drawPublicRoute(map, track);
     }
-  }, [track]);
+  }, [track, showAshore]);
 
   // 4. Switch style without recreating WebGL context
   useEffect(() => {
@@ -248,44 +282,104 @@ export default function PublicLogbookViewPage() {
     };
   }, [mounted, logbook?.id, logbook?.vessel_id]);
 
-  // 6. Time-Travel Replay timer & marker
+  // Draw public EXIF/ISO6709 media markers
+  useEffect(() => {
+    const map = mapRef.current;
+    mediaMarkersRef.current.forEach((m) => m.remove());
+    mediaMarkersRef.current = [];
+    if (!map) return;
+    publicMedia.forEach((m) => {
+      if (typeof m.gps_latitude !== 'number' || typeof m.gps_longitude !== 'number') return;
+      const isVid = m.type === 'video';
+      const el = document.createElement('div');
+      el.className = `w-7 h-7 rounded-full border-2 ${isVid ? 'border-purple-400' : 'border-emerald-400'} bg-slate-900/90 shadow-lg flex items-center justify-center text-sm cursor-pointer hover:scale-110 transition`;
+      el.textContent = isVid ? '🎬' : '📷';
+      el.addEventListener('click', () => setLightboxMedia(m));
+      mediaMarkersRef.current.push(
+        new maplibregl.Marker({ element: el }).setLngLat([m.gps_longitude, m.gps_latitude]).addTo(map),
+      );
+    });
+    return () => {
+      mediaMarkersRef.current.forEach((m) => m.remove());
+      mediaMarkersRef.current = [];
+    };
+  }, [publicMedia, layer]);
+
+  // 6. Smooth 60fps Replay loop & marker + growing trail
   useEffect(() => {
     if (!replayPlaying || track.length < 2) return;
-    const stepMs = Math.max(80, Math.round(1000 / replaySpeed));
-    const timer = setInterval(() => {
-      setReplayIndex((idx) => {
-        const cur = idx === null ? 0 : idx;
-        if (cur >= track.length - 1) {
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      setReplayProgress((prev) => {
+        const cur = prev === null ? 0 : prev;
+        const next = cur + dtSec * replaySpeed;
+        if (next >= track.length - 1) {
           setReplayPlaying(false);
           return track.length - 1;
         }
-        return cur + 1;
+        return next;
       });
-    }, stepMs);
-    return () => clearInterval(timer);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [replayPlaying, replaySpeed, track.length]);
+
+  const activeReplay = replayProgress !== null ? interpolateReplayAt(track, replayProgress) : null;
+  const activeStory = activeReplay ? findActiveStoryItem(activeReplay.timestampMs, entries, publicMedia) : null;
+  const splitStats = computeSplitTrackStats(track);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || replayIndex === null || !track[replayIndex]) {
+    if (!map || !activeReplay) {
       if (replayMarkerRef.current) {
         replayMarkerRef.current.remove();
         replayMarkerRef.current = null;
+        replayElRef.current = null;
+      }
+      if (map && map.isStyleLoaded()) {
+        if (map.getLayer('pub-replay-trail-line')) map.removeLayer('pub-replay-trail-line');
+        if (map.getSource('pub-replay-trail')) map.removeSource('pub-replay-trail');
       }
       return;
     }
-    const pt = track[replayIndex];
     if (!replayMarkerRef.current) {
       const el = document.createElement('div');
-      el.className = 'w-7 h-7 rounded-full bg-amber-500/90 border-2 border-white shadow-xl flex items-center justify-center text-sm pointer-events-none';
-      el.textContent = '⛵';
-      replayMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([pt.longitude, pt.latitude])
-        .addTo(map);
+      el.className = 'w-8 h-8 rounded-full bg-amber-500/95 border-2 border-white shadow-xl flex items-center justify-center text-sm pointer-events-none';
+      replayElRef.current = el;
+      replayMarkerRef.current = new maplibregl.Marker({ element: el }).setLngLat(activeReplay.lngLat).addTo(map);
     } else {
-      replayMarkerRef.current.setLngLat([pt.longitude, pt.latitude]);
+      replayMarkerRef.current.setLngLat(activeReplay.lngLat);
     }
-  }, [replayIndex, track, layer]);
+    if (replayElRef.current) {
+      replayElRef.current.textContent = SEGMENT_ICONS[activeReplay.mode] || '⛵';
+      replayElRef.current.style.backgroundColor =
+        activeReplay.mode === 'ashore' ? '#f97316' : (activeReplay.mode === 'sail' ? '#10b981' : '#7170ff');
+    }
+    if (map.isStyleLoaded() && activeReplay.trailCoordinates.length >= 2) {
+      const data: any = { type: 'Feature', geometry: { type: 'LineString', coordinates: activeReplay.trailCoordinates }, properties: {} };
+      const existing = map.getSource('pub-replay-trail') as maplibregl.GeoJSONSource | undefined;
+      if (existing) existing.setData(data);
+      else {
+        map.addSource('pub-replay-trail', { type: 'geojson', data });
+        map.addLayer({
+          id: 'pub-replay-trail-line', type: 'line', source: 'pub-replay-trail',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#facc15', 'line-width': 5, 'line-opacity': 0.9 },
+        });
+      }
+    }
+    if (followCam && replayPlaying) {
+      const now = performance.now();
+      if (now - lastCamPanRef.current > 350) {
+        lastCamPanRef.current = now;
+        map.easeTo({ center: activeReplay.lngLat, duration: 300, essential: true });
+      }
+    }
+  }, [replayProgress, track, layer, followCam, replayPlaying]);
 
   if (!mounted) {
     return <div className="min-h-screen bg-[#08090a]" />;
@@ -321,14 +415,14 @@ export default function PublicLogbookViewPage() {
         <div className="flex-1 md:w-3/5 h-1/2 md:h-full relative border-b md:border-b-0 md:border-r border-white/[0.05]">
           <div ref={mapContainerRef} className="w-full h-full" />
           
-          {/* Compact Time-Travel Replay bar */}
+          {/* Compact Cinematic Replay bar */}
           {track.length > 1 && (
-            <div className="absolute top-3 right-3 left-14 sm:left-auto z-10 bg-[#0f1011]/95 border border-white/[0.08] rounded-lg px-2.5 py-1.5 shadow-2xl backdrop-blur-sm flex items-center gap-2 max-w-[calc(100%-68px)] sm:w-[320px]">
+            <div className="absolute top-3 right-3 left-14 sm:left-auto z-10 bg-[#0f1011]/95 border border-white/[0.08] rounded-lg px-2.5 py-1.5 shadow-2xl backdrop-blur-sm flex items-center gap-2 max-w-[calc(100%-68px)] sm:w-[390px]">
               <button
                 type="button"
                 onClick={() => {
-                  if (replayIndex === null || replayIndex >= track.length - 1) {
-                    setReplayIndex(0);
+                  if (replayProgress === null || replayProgress >= track.length - 1) {
+                    setReplayProgress(0);
                     setReplayPlaying(true);
                   } else {
                     setReplayPlaying((p) => !p);
@@ -340,40 +434,90 @@ export default function PublicLogbookViewPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : 1))}
+                onClick={() => setReplaySpeed((s) => (s === 1 ? 5 : s === 5 ? 20 : s === 20 ? 60 : 1))}
                 className="px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-200 text-[10px] font-mono shrink-0"
               >
                 {replaySpeed}×
+              </button>
+              <button
+                type="button"
+                onClick={() => setFollowCam((v) => !v)}
+                className={`px-1.5 py-0.5 rounded text-[10px] shrink-0 ${followCam ? 'bg-amber-600/80 text-white' : 'bg-white/[0.06] text-slate-400'}`}
+                title="Sledovat kamerou"
+              >
+                🎥
               </button>
               <input
                 type="range"
                 min={0}
                 max={track.length - 1}
-                value={replayIndex ?? track.length - 1}
+                step={0.05}
+                value={replayProgress ?? track.length - 1}
                 onChange={(e) => {
                   setReplayPlaying(false);
-                  setReplayIndex(Number(e.target.value));
+                  setReplayProgress(Number(e.target.value));
                 }}
                 aria-label="Přehrání trasy"
-                className="flex-1 min-w-[60px] accent-[#7170ff]"
+                className="flex-1 min-w-[60px] accent-amber-400"
               />
               <span className="text-[10px] font-mono text-slate-300 shrink-0">
-                {track[replayIndex ?? track.length - 1]
-                  ? parseDateSafely(track[replayIndex ?? track.length - 1].timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
-                  : ''}
+                {activeReplay
+                  ? `${SEGMENT_ICONS[activeReplay.mode]} ${new Date(activeReplay.timestampMs).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}`
+                  : (track[track.length - 1]
+                    ? parseDateSafely(track[track.length - 1].timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
+                    : '')}
               </span>
-              {replayIndex !== null && (
+              {replayProgress !== null && (
                 <button
                   type="button"
                   onClick={() => {
                     setReplayPlaying(false);
-                    setReplayIndex(null);
+                    setReplayProgress(null);
                   }}
                   className="text-slate-400 hover:text-white text-[10px] shrink-0"
                 >
                   ✕
                 </button>
               )}
+            </div>
+          )}
+
+          {activeReplay && activeStory && (
+            <div className="absolute top-14 right-3 z-10 bg-[#0f1011]/95 border border-amber-500/40 rounded-lg px-3 py-2 text-[11px] max-w-[280px] shadow-2xl space-y-1">
+              <div className="text-[10px] text-amber-300 font-semibold">
+                {SEGMENT_ICONS[activeReplay.mode]} {SEGMENT_LABELS_CS[activeReplay.mode]}
+              </div>
+              {activeStory.kind === 'media' ? (
+                <button
+                  type="button"
+                  onClick={() => setLightboxMedia(activeStory.item as MediaItem)}
+                  className="text-left text-slate-100 hover:text-white underline line-clamp-2"
+                >
+                  {activeStory.item.type === 'video' ? '🎬 ' : '📷 '}
+                  {activeStory.item.caption || 'Médium z plavby'}
+                </button>
+              ) : (
+                <p className="text-slate-200 line-clamp-2">{activeStory.item.notes || 'Záznam z plavby'}</p>
+              )}
+            </div>
+          )}
+
+          {lightboxMedia && (
+            <div
+              className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4"
+              onClick={() => setLightboxMedia(null)}
+            >
+              <div className="max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                {lightboxMedia.type === 'video' ? (
+                  <video src={lightboxMedia.url} controls playsInline className="max-h-[80vh] max-w-full rounded-lg bg-black" />
+                ) : (
+                  <img src={lightboxMedia.url} alt={lightboxMedia.caption || 'Fotografie'} className="max-h-[80vh] w-auto rounded-lg" />
+                )}
+                <div className="flex items-center gap-4 text-xs text-slate-200">
+                  <span>{lightboxMedia.caption || ''}</span>
+                  <button type="button" onClick={() => setLightboxMedia(null)} className="px-3 py-1 bg-slate-700 rounded">Zavřít</button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -396,9 +540,34 @@ export default function PublicLogbookViewPage() {
 
         {/* Right Side: Logbook Timeline */}
         <div className="md:w-2/5 h-1/2 md:h-full overflow-y-auto bg-[#08090a]/70 backdrop-blur-lg flex flex-col">
-          <div className="p-6 border-b border-white/[0.05] flex justify-between items-center bg-[#0f1011]/20">
-            <h3 className="text-xs font-semibold text-[#8a8f98] uppercase tracking-wider">Chronologické záznamy plavby</h3>
-            <span className="text-[10px] font-mono-custom text-slate-500">Celkem {entries.length} bodů</span>
+          <div className="p-6 border-b border-white/[0.05] space-y-2 bg-[#0f1011]/20">
+            <div className="flex justify-between items-center">
+              <h3 className="text-xs font-semibold text-[#8a8f98] uppercase tracking-wider">Chronologické záznamy plavby</h3>
+              <span className="text-[10px] font-mono-custom text-slate-500">Celkem {entries.length} bodů</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[10px]">
+              <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/40 text-emerald-200 font-mono">
+                ⛵ {splitStats.seaDistanceNm.toFixed(1)} NM
+              </span>
+              {splitStats.ashoreDistanceKm > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAshore((v) => !v)}
+                  className={`px-2 py-0.5 rounded border font-mono ${
+                    showAshore
+                      ? 'bg-orange-950/50 border-orange-700/40 text-orange-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  🥾 {splitStats.ashoreDistanceKm.toFixed(1)} km
+                </button>
+              )}
+              {publicMedia.length > 0 && (
+                <span className="px-2 py-0.5 rounded bg-indigo-950/50 border border-indigo-700/40 text-indigo-200 font-mono">
+                  📷 {publicMedia.length}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 p-6 space-y-4">

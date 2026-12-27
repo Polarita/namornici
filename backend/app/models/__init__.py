@@ -183,6 +183,9 @@ class GpsPoint(Base):
     altitude = Column(Float)
     raw_nmea = Column(Text)
     source = Column(String(50), default="gps")
+    terrain = Column(String(16), nullable=True)
+    activity_mode = Column(String(24), nullable=True)
+    water_depth_m = Column(Float, nullable=True)
 
 
 class Media(Base):

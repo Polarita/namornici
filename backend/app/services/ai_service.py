@@ -362,6 +362,7 @@ STATE_LABELS_CS = {
     "ANCHORED": "Na kotvě",
     "UNDERWAY_SAIL": "Plavba pod plachtami",
     "UNDERWAY_MOTOR": "Plavba na motor",
+    "ASHORE": "Výlet posádky na břehu",
 }
 
 
@@ -421,25 +422,75 @@ async def generate_state_transition_entry(
     w_line = _weather_summary_line(weather_snapshot)
     course_txt = f"{round(course_deg)}°" if course_deg is not None else "N/A"
 
-    prompt = (
-        f"Jsi Njoror, AI asistent lodního deníku na jachtě {vessel_name}.\n"
-        f"Napiš stručný věcný námořní zápis (1 až 2 věty, česky, bez úvodu) o změně stavu lodi:\n"
-        f"- Čas: {time_str}\n"
-        f"- Přechod: {old_lbl} → {new_lbl}\n"
-        f"- Pozice: {coords} ({loc_name})\n"
-        f"- Rychlost: {format_vessel_speed(speed_kn)}, kurz: {course_txt}\n"
-        f"- Podmínky: {w_line}\n"
-    )
+    if new_state == "ASHORE" or old_state == "ASHORE":
+        action_desc = "vylodění / výlet posádky na pevnině" if new_state == "ASHORE" else "návrat posádky na palubu"
+        temp_val = (weather_snapshot or {}).get("temperature")
+        temp_txt = f", teplota {temp_val} °C" if temp_val is not None else ""
+        prompt = (
+            f"Jsi Njoror, kronikář posádky jachty {vessel_name}.\n"
+            f"Napiš stručný věcný zápis (1 až 2 věty, česky, bez úvodu) pro {action_desc} — NEPIŠ o stavu moře ani vlnách:\n"
+            f"- Čas: {time_str}\n"
+            f"- Přechod: {old_lbl} → {new_lbl}\n"
+            f"- Místo: {loc_name} ({coords}){temp_txt}\n"
+        )
+        fallback = f"[{new_lbl}] {vessel_name}: {old_lbl} → {new_lbl} u místa {loc_name} ({coords}){temp_txt}."
+    else:
+        prompt = (
+            f"Jsi Njoror, AI asistent lodního deníku na jachtě {vessel_name}.\n"
+            f"Napiš stručný věcný námořní zápis (1 až 2 věty, česky, bez úvodu) o změně stavu lodi:\n"
+            f"- Čas: {time_str}\n"
+            f"- Přechod: {old_lbl} → {new_lbl}\n"
+            f"- Pozice: {coords} ({loc_name})\n"
+            f"- Rychlost: {format_vessel_speed(speed_kn)}, kurz: {course_txt}\n"
+            f"- Podmínky: {w_line}\n"
+        )
+        fallback = (
+            f"[{new_lbl}] Změna stavu plavidla {vessel_name} ({old_lbl} → {new_lbl}) na pozici {coords} ({loc_name}). "
+            f"Rychlost {format_vessel_speed(speed_kn)}, kurz {course_txt}, {w_line}."
+        )
     if is_ai_configured():
         try:
             return await call_llm(prompt, tier="default"), True
         except Exception as exc:
             logger.warning("State transition LLM failed: %s", exc)
+    return fallback, False
 
-    text = (
-        f"[{new_lbl}] Změna stavu plavidla {vessel_name} ({old_lbl} → {new_lbl}) na pozici {coords} ({loc_name}). "
-        f"Rychlost {format_vessel_speed(speed_kn)}, kurz {course_txt}, {w_line}."
+
+async def generate_shore_excursion_entry(
+    vessel_name: str,
+    time_str: str,
+    lat: float,
+    lng: float,
+    location_info: dict,
+    distance_km: float,
+    altitude_m: Optional[float],
+    weather_snapshot: dict,
+) -> tuple[str, bool]:
+    """Generate a concise shore excursion entry when the tracker is ashore."""
+    coords = format_coords(lat, lng, 5)
+    loc_name = (
+        (location_info or {}).get("place_name")
+        or (location_info or {}).get("locality")
+        or (location_info or {}).get("display_name")
+        or "pevnina"
     )
+    alt_txt = f", nadmořská výška {round(altitude_m)} m" if altitude_m is not None else ""
+    temp_val = (weather_snapshot or {}).get("temperature")
+    temp_txt = f", teplota {temp_val} °C" if temp_val is not None else ""
+    prompt = (
+        f"Jsi Njoror, kronikář posádky jachty {vessel_name}.\n"
+        f"Napiš krátký cestovatelský zápis z výletu na pevnině (1 až 2 věty, česky, bez úvodu). "
+        f"NEPOUŽÍVEJ námořní termíny jako stav moře nebo námořní míle:\n"
+        f"- Čas: {time_str}\n"
+        f"- Místo: {loc_name} ({coords})\n"
+        f"- Ujito/ujeto v posledním úseku: {distance_km:.2f} km{alt_txt}{temp_txt}\n"
+    )
+    if is_ai_configured():
+        try:
+            return await call_llm(prompt, tier="default"), True
+        except Exception as exc:
+            logger.warning("Shore excursion LLM failed: %s", exc)
+    text = f"[Výlet na břehu] Posádka {vessel_name} u místa {loc_name} ({coords}), úsek {distance_km:.2f} km{alt_txt}{temp_txt}."
     return text, False
 
 
@@ -454,16 +505,19 @@ async def generate_evening_chronicle(
     """Generate evening voyage chronicle summarizing the day."""
     w_line = _weather_summary_line(weather_snapshot)
     dist = float(stats.get("distance_nm") or 0.0)
+    ashore_km = float(stats.get("ashore_distance_km") or 0.0)
     avg_s = float(stats.get("avg_speed_kn") or 0.0)
     max_s = float(stats.get("max_speed_kn") or 0.0)
     entries_count = int(stats.get("entries_count") or 0)
     gps_count = int(stats.get("gps_points_count") or 0)
+    ashore_line = f"\n- Výlety po břehu: {ashore_km:.2f} km" if ashore_km > 0 else ""
+    ashore_txt = f" a {ashore_km:.2f} km na výletech po břehu" if ashore_km > 0 else ""
 
     prompt = (
         f"Jsi Njoror, lodní kronikář jachty {vessel_name}.\n"
         f"Napiš elegantní, čtivou, ale věcnou večerní kroniku dne {date_str} v jazyce {language} (3 až 5 vět, bez úvodu):\n"
-        f"- Uplynutá vzdálenost: {dist:.1f} NM\n"
-        f"- Rychlost průměr / max: {avg_s:.1f} kn / {max_s:.1f} kn\n"
+        f"- Uplutá vzdálenost na moři: {dist:.1f} NM{ashore_line}\n"
+        f"- Rychlost na moři průměr / max: {avg_s:.1f} kn / {max_s:.1f} kn\n"
         f"- Počet GPS bodů: {gps_count}, počet zápisů: {entries_count}\n"
         f"- Podmínky: {w_line}\n"
         f"- Přehled událostí dne:\n{entries_summary or '(žádné ruční poznámky)'}\n"
@@ -475,7 +529,7 @@ async def generate_evening_chronicle(
             logger.warning("Evening chronicle LLM failed: %s", exc)
 
     text = (
-        f"Večerní kronika ({date_str}) — {vessel_name}: Ujeto {dist:.1f} NM "
+        f"Večerní kronika ({date_str}) — {vessel_name}: Upluto {dist:.1f} NM{ashore_txt} "
         f"(průměrná rychlost {avg_s:.1f} kn, maximum {max_s:.1f} kn, {gps_count} GPS bodů, {entries_count} záznamů). "
         f"Aktuální podmínky: {w_line}."
     )
@@ -526,6 +580,59 @@ async def generate_morning_weather_briefing(
         f"Comfort Index: {ci.get('score', '—')}/100 — {ci.get('label', '')}. {advice}{warn}"
     ).strip()
     return text, False
+
+
+async def process_video_via_bridge(video_bytes: bytes, filename: str) -> dict:
+    """Probe video metadata (GPS, duration, camera, creation_time) and extract JPEG thumb via host bridge."""
+    if not is_agy_configured():
+        raise RuntimeError("agy bridge is not configured")
+    headers = {
+        "Content-Type": "application/octet-stream",
+        "X-Filename": (filename or "video.mp4")[:120],
+    }
+    async with _agy_async_client(timeout=60.0) as client:
+        res = await client.post("/v1/process-video", content=video_bytes, headers=headers)
+    if res.status_code == 400:
+        detail = (res.json() or {}).get("error") if res.headers.get("content-type", "").startswith("application/json") else "Invalid video"
+        raise ValueError(detail or "Invalid video file")
+    if res.status_code != 200:
+        raise RuntimeError(f"Video processor returned HTTP {res.status_code}")
+    data = res.json()
+    if not isinstance(data, dict):
+        raise RuntimeError("Video processor returned invalid payload")
+    return data
+
+
+async def describe_image_with_ai(
+    image_bytes: bytes,
+    mime_type: str = "image/jpeg",
+    *,
+    language: str = "cs",
+    context: str = "",
+) -> Optional[str]:
+    """Generate a concise Njoror AI caption for a photo or video frame."""
+    if not settings.AI_ENABLED or not is_agy_configured():
+        return None
+    base64_img = base64.b64encode(image_bytes).decode("ascii")
+    timeout_s = int(min(max(settings.AGY_TIMEOUT_SECONDS, 15.0), 90.0))
+    payload = {
+        "image_base64": base64_img,
+        "mime_type": mime_type,
+        "language": language,
+        "context": context[:400],
+        "model": settings.AGY_MODEL_DEFAULT,
+        "timeout_s": timeout_s,
+    }
+    try:
+        async with _agy_async_client(timeout=timeout_s + 25.0) as client:
+            res = await client.post("/v1/describe-image", json=payload)
+        if res.status_code == 200:
+            cap = str((res.json() or {}).get("caption") or "").strip()
+            return cap[:255] if cap else None
+        logger.warning("agy bridge describe-image returned HTTP %s", res.status_code)
+    except Exception as exc:
+        logger.warning("agy bridge describe-image failed: %s", exc)
+    return None
 
 
 async def get_ai_status(*, refresh: bool = False) -> dict:

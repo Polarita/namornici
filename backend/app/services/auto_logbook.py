@@ -139,6 +139,14 @@ async def fetch_weather(lat: float, lng: float) -> dict:
     }
 
 
+_MARINE_KEYS = ("marina", "harbour", "port", "bay", "sea")
+_INLAND_KEYS = (
+    "attraction", "historic", "museum", "castle", "peak", "viewpoint",
+    "restaurant", "cafe", "bar", "tourism", "amenity",
+    "road", "pedestrian", "footway", "village", "town", "city", "suburb", "island",
+)
+
+
 async def get_location_details(lat: float, lng: float) -> dict:
     url = f"https://nominatim.openstreetmap.org/reverse?lat={lat}&lon={lng}&format=json&accept-language=cs,en&zoom=16"
     headers = {"User-Agent": "NamorniciLogbookAutoGenerator/1.0 (+https://denik.namornici.online)"}
@@ -148,14 +156,39 @@ async def get_location_details(lat: float, lng: float) -> dict:
             if res.status_code == 200:
                 data = res.json()
                 address = data.get("address") or {}
-                for key in ("marina", "harbour", "port", "bay", "sea", "tourism", "amenity", "historic"):
+                locality = (
+                    address.get("village")
+                    or address.get("town")
+                    or address.get("city")
+                    or address.get("island")
+                    or address.get("suburb")
+                    or ""
+                )
+                for key in _MARINE_KEYS:
                     if key in address:
                         return {
                             "display_name": data.get("display_name", ""),
                             "place_name": address[key],
                             "place_type": key,
+                            "is_inland_place": False,
+                            "locality": locality,
                         }
-                return {"display_name": data.get("display_name", "otevřené moře"), "place_name": "", "place_type": "open_sea"}
+                for key in _INLAND_KEYS:
+                    if key in address:
+                        return {
+                            "display_name": data.get("display_name", ""),
+                            "place_name": address[key],
+                            "place_type": key,
+                            "is_inland_place": True,
+                            "locality": locality,
+                        }
+                return {
+                    "display_name": data.get("display_name", "otevřené moře"),
+                    "place_name": "",
+                    "place_type": "open_sea",
+                    "is_inland_place": False,
+                    "locality": locality,
+                }
     except Exception as e:
         logger.warning("Nominatim geocoding error: %s", e)
     return {"display_name": "otevřené moře", "place_name": "", "place_type": "open_sea"}

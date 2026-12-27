@@ -59,7 +59,7 @@ if (apiKeyBuf.length < 16) {
 }
 
 const loadMod = (name) => import(pathToFileURL(path.join(TACK_SITE, name)).href);
-const [{ Boats }, { planFar }, { meshIndex }, { fetchWind }, { join, region, NoRouteError, RouteError }, { comfort }] =
+const [{ Boats }, { planFar }, { meshIndex, meshOver, mercator }, { fetchWind }, { join, region, NoRouteError, RouteError }, { comfort }] =
   await Promise.all([
     loadMod('polar.js'),
     loadMod('meshroute.js'),
@@ -353,6 +353,76 @@ async function planPassage(body, departOverrideMs = null, weatherCache = null) {
   };
 }
 
+async function classifyPoints(rawPoints) {
+  if (!Array.isArray(rawPoints) || rawPoints.length < 1 || rawPoints.length > 200) {
+    const e = new Error('Zadejte 1 až 200 bodů.');
+    e.statusCode = 400;
+    throw e;
+  }
+  const normalized = rawPoints.map((pt, idx) => {
+    const lat = Number(pt?.latitude);
+    const lon = Number(pt?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      const e = new Error(`Neplatné souřadnice u bodu ${idx + 1}.`);
+      e.statusCode = 400;
+      throw e;
+    }
+    return { lat, lon };
+  });
+
+  const [w, s, e, n] = mIndex.region;
+  const inRegionCoords = [];
+  const inRegionIdx = [];
+  const results = normalized.map(() => ({
+    in_mesh: false,
+    is_water: null,
+    depth_m: null,
+    areas: [],
+  }));
+
+  for (let i = 0; i < normalized.length; i++) {
+    const { lat, lon } = normalized[i];
+    if (lon >= w && lon <= e && lat >= s && lat <= n) {
+      inRegionCoords.push([lat, lon]);
+      inRegionIdx.push(i);
+    }
+  }
+
+  if (inRegionCoords.length > 0) {
+    const mesh = await meshOver(inRegionCoords);
+    for (let k = 0; k < inRegionIdx.length; k++) {
+      const i = inRegionIdx[k];
+      const { lat, lon } = normalized[i];
+      const px = (lon + 180) / 360;
+      const py = mercator(lat);
+      const cell = mesh.at(px, py);
+      if (cell < 0) {
+        results[i] = { in_mesh: true, is_water: false, depth_m: 0, areas: [] };
+        continue;
+      }
+      const val = mesh.value[cell];
+      if (val === mesh.land) {
+        results[i] = { in_mesh: true, is_water: false, depth_m: 0, areas: [] };
+        continue;
+      }
+      const areaBits = mesh.area[cell] || 0;
+      const areas = [];
+      for (let b = 1; b <= (mesh.areas?.length || 0); b++) {
+        if (areaBits & (1 << b)) areas.push(mesh.areas[b - 1]);
+      }
+      if (val === mesh.unknown) {
+        results[i] = { in_mesh: true, is_water: true, depth_m: null, areas };
+        continue;
+      }
+      const depthIdx = val - 1;
+      const depthM = depthIdx >= 0 && depthIdx < mesh.depths.length ? Number(mesh.depths[depthIdx]) : null;
+      results[i] = { in_mesh: true, is_water: true, depth_m: depthM, areas };
+    }
+  }
+
+  return results;
+}
+
 const server = http.createServer(async (req, res) => {
   const t0 = Date.now();
   const parsedUrl = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
@@ -390,6 +460,14 @@ const server = http.createServer(async (req, res) => {
         list = boats.search(q, limit);
       }
       sendJson(res, 200, { boats: list.map(boatSummary), total: boats.list.length });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/classify-points') {
+      const body = await readJsonBody(req);
+      const points = await withSlot(() => classifyPoints(body.points));
+      console.log(`POST /classify-points 200 count=${points.length} ms=${Date.now() - t0}`);
+      sendJson(res, 200, { points });
       return;
     }
 

@@ -1,7 +1,7 @@
 """Database connection and session management."""
 import sqlite3
 import uuid
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 # Register UUID adapter for SQLite compatibility
@@ -37,6 +37,26 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 class Base(DeclarativeBase):
     pass
+
+
+def ensure_schema_columns(target_engine=None) -> None:
+    """Idempotently add new nullable columns to existing SQLite tables."""
+    eng = target_engine or engine
+    if eng.dialect.name != "sqlite":
+        return
+    desired = (
+        ("gps_points", "terrain", "TEXT"),
+        ("gps_points", "activity_mode", "TEXT"),
+        ("gps_points", "water_depth_m", "REAL"),
+    )
+    with eng.begin() as conn:
+        for table_name, col_name, col_type in desired:
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            if not rows:
+                continue
+            existing = {row[1] for row in rows}
+            if col_name not in existing:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
 
 
 def get_db():

@@ -291,6 +291,8 @@ export interface MediaItem {
   caption: string | null;
   taken_at: string | null;
   camera: string | null;
+  duration_s?: number | null;
+  ai_captioned?: boolean;
   created_at: string | null;
 }
 
@@ -306,6 +308,9 @@ export const mediaApi = {
     }
     return res.json();
   },
+
+  describe: (mediaId: string, token: string) =>
+    apiFetch<MediaItem>(`/media/${mediaId}/describe`, { method: 'POST', token }),
 
   delete: (mediaId: string, token: string) =>
     apiFetch<{ status: string }>(`/media/${mediaId}`, { method: 'DELETE', token }),
@@ -467,6 +472,8 @@ export const publicApi = {
   listEntries: (logbookId: string) => apiFetch<Array<Record<string, any>>>(`/entries/public/logbook/${logbookId}`),
 
   getGpsTrack: (logbookId: string) => apiFetch<Array<Record<string, any>>>(`/gps/public/logbook/${logbookId}`),
+
+  listMedia: (logbookId: string) => apiFetch<MediaItem[]>(`/media/public/logbook/${logbookId}`),
 };
 
 // Documents API (AI Attachments & Folders)
@@ -538,6 +545,9 @@ export interface TrackingStreamPoint {
   course: number | null;
   altitude?: number | null;
   source?: string | null;
+  terrain?: string | null;
+  activity_mode?: string | null;
+  water_depth_m?: number | null;
 }
 
 export type StreamConnectionState = 'connecting' | 'live' | 'reconnecting' | 'error';
