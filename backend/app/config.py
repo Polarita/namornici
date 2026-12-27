@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     WEATHER_ROUTER_URL: Optional[str] = None
     WEATHER_ROUTER_API_KEY_FILE: Optional[str] = None
     WEATHER_ROUTER_API_KEY: Optional[str] = None
+    IOT_GATEWAY_KEY_FILE: Optional[str] = None
+    IOT_GATEWAY_KEY: Optional[str] = None
     ENABLE_SPARROW: bool = False
     ENABLE_TELEGRAM: bool = False
     ENABLE_GARMIN_POLLER: bool = True
@@ -60,7 +62,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def load_runtime_secrets(self):
-        for field in ("SECRET_KEY", "GOOGLE_API_KEY", "REGISTRATION_INVITE_CODE", "SEAROUTER_API_KEY", "WEATHER_ROUTER_API_KEY"):
+        for field in ("SECRET_KEY", "GOOGLE_API_KEY", "REGISTRATION_INVITE_CODE", "SEAROUTER_API_KEY", "WEATHER_ROUTER_API_KEY", "IOT_GATEWAY_KEY"):
             path = getattr(self, field + "_FILE")
             if path:
                 value = Path(path).read_text(encoding="utf-8").strip()

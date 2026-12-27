@@ -1219,3 +1219,52 @@ export const studioApi = {
     return URL.createObjectURL(blob);
   },
 };
+
+// Polarita Hardware IoT Trackers API (Teltonika Codec 8/8E + Zero-Touch QR Claim)
+export interface HardwareTrackerItem {
+  id: string;
+  imei: string;
+  model: string;
+  label: string | null;
+  owner_id: string | null;
+  vessel_id: string | null;
+  vessel_name: string | null;
+  is_enabled: boolean;
+  claimed: boolean;
+  last_seen_at: string | null;
+  last_latitude: number | null;
+  last_longitude: number | null;
+  battery_v: number | null;
+  backup_battery_v: number | null;
+  ignition_on: boolean | null;
+  bilge_alarm: boolean | null;
+  ble_temp_c: number | null;
+  ble_humidity_pct: number | null;
+  gsm_signal: number | null;
+  satellites: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface HardwareTrackerProvisionResult {
+  tracker: HardwareTrackerItem;
+  claim_code: string;
+  qr_payload: string;
+}
+
+export const iotApi = {
+  list: (token: string, includeAll = false) =>
+    apiFetch<HardwareTrackerItem[]>(`/iot/my${includeAll ? '?include_all=true' : ''}`, { token }),
+
+  claim: (data: { imei: string; claim_code: string; vessel_id: string; label?: string }, token: string) =>
+    apiFetch<HardwareTrackerItem>('/iot/claim', { method: 'POST', body: data, token }),
+
+  update: (id: string, data: { vessel_id?: string; label?: string; is_enabled?: boolean }, token: string) =>
+    apiFetch<HardwareTrackerItem>(`/iot/${id}`, { method: 'PATCH', body: data, token }),
+
+  remove: (id: string, token: string) =>
+    apiFetch<{ status: string }>(`/iot/${id}`, { method: 'DELETE', token }),
+
+  provision: (data: { imei: string; model?: string; label?: string }, token: string) =>
+    apiFetch<HardwareTrackerProvisionResult>('/iot/admin/provision', { method: 'POST', body: data, token }),
+};

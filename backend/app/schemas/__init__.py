@@ -838,3 +838,78 @@ class VideoRecapRequest(BaseModel):
     aspect: str = Field(default="16:9", max_length=16)
     slide_duration_s: float = Field(default=3.0, ge=1.0, le=10.0)
     media_ids: Optional[List[str]] = None
+
+
+class HardwareTrackerProvisionRequest(BaseModel):
+    imei: str = Field(..., min_length=15, max_length=24)
+    model: str = Field(default="Teltonika FMC234", max_length=64)
+    label: Optional[str] = Field(None, max_length=120)
+
+
+class HardwareTrackerClaimRequest(BaseModel):
+    imei: str = Field(..., min_length=15, max_length=24)
+    claim_code: str = Field(..., min_length=6, max_length=32)
+    vessel_id: UUID
+    label: Optional[str] = Field(None, max_length=120)
+
+
+class HardwareTrackerUpdateRequest(BaseModel):
+    vessel_id: Optional[UUID] = None
+    label: Optional[str] = Field(None, max_length=120)
+    is_enabled: Optional[bool] = None
+
+
+class HardwareTrackerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    imei: str
+    model: str
+    label: Optional[str] = None
+    owner_id: Optional[UUID] = None
+    vessel_id: Optional[UUID] = None
+    vessel_name: Optional[str] = None
+    is_enabled: bool = True
+    claimed: bool = False
+    last_seen_at: Optional[datetime] = None
+    last_latitude: Optional[float] = None
+    last_longitude: Optional[float] = None
+    battery_v: Optional[float] = None
+    backup_battery_v: Optional[float] = None
+    ignition_on: Optional[bool] = None
+    bilge_alarm: Optional[bool] = None
+    ble_temp_c: Optional[float] = None
+    ble_humidity_pct: Optional[float] = None
+    gsm_signal: Optional[int] = None
+    satellites: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class HardwareTrackerProvisionResponse(BaseModel):
+    tracker: HardwareTrackerResponse
+    claim_code: str
+    qr_payload: str
+
+
+class IoTGatewayRecord(BaseModel):
+    timestamp: str
+    latitude: float
+    longitude: float
+    altitude_m: Optional[float] = None
+    course: Optional[float] = None
+    speed_kn: Optional[float] = None
+    satellites: Optional[int] = None
+    battery_v: Optional[float] = None
+    backup_battery_v: Optional[float] = None
+    ignition_on: Optional[bool] = None
+    bilge_alarm: Optional[bool] = None
+    ble_temp_c: Optional[float] = None
+    ble_humidity_pct: Optional[float] = None
+    gsm_signal: Optional[int] = None
+
+
+class IoTGatewayIngestRequest(BaseModel):
+    imei: str = Field(..., min_length=15, max_length=24)
+    protocol: str = Field(default="codec8e", max_length=32)
+    records: List[IoTGatewayRecord] = Field(default_factory=list, max_length=200)

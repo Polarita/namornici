@@ -524,3 +524,32 @@ class SocialDraft(Base):
 
     logbook = relationship("Logbook")
     user = relationship("User")
+
+
+class HardwareTracker(Base):
+    __tablename__ = "hardware_trackers"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    imei = Column(String(20), unique=True, nullable=False, index=True)
+    model = Column(String(64), default="Teltonika FMC234")
+    label = Column(String(120), nullable=True)
+    claim_code_hash = Column(String(64), nullable=True)
+    owner_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    vessel_id = Column(String(36), ForeignKey("vessels.id", ondelete="SET NULL"), nullable=True, index=True)
+    is_enabled = Column(Boolean, default=True, server_default="1")
+    last_seen_at = Column(DateTime, nullable=True)
+    last_latitude = Column(Float, nullable=True)
+    last_longitude = Column(Float, nullable=True)
+    battery_v = Column(Float, nullable=True)
+    backup_battery_v = Column(Float, nullable=True)
+    ignition_on = Column(Boolean, nullable=True)
+    bilge_alarm = Column(Boolean, nullable=True)
+    ble_temp_c = Column(Float, nullable=True)
+    ble_humidity_pct = Column(Float, nullable=True)
+    gsm_signal = Column(Integer, nullable=True)
+    satellites = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    owner = relationship("User")
+    vessel = relationship("Vessel")

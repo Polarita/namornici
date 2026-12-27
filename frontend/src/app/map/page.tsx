@@ -20,6 +20,7 @@ import { createMap, maplibregl } from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
 import TrackingOnboardingGuide from '@/components/TrackingOnboardingGuide';
+import HardwareTrackersPanel from '@/components/HardwareTrackersPanel';
 
 interface GpsPoint {
   id: number;
@@ -1804,6 +1805,13 @@ export default function MapPage() {
                       </div>
                     )}
                   </div>
+
+                  {/* Polarita Hardware Trackers (Teltonika Codec 8 / 8E) */}
+                  <HardwareTrackersPanel
+                    token={token}
+                    vesselId={selectedVesselId}
+                    vesselName={vessels.find((v) => v.id === selectedVesselId)?.name || 'Loď'}
+                  />
 
                   {/* Garmin MapShare KML form */}
                   <form onSubmit={handleSaveTrackingConfig} className="space-y-3 border-t border-slate-700 pt-3">
