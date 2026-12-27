@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
 import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, routesApi, MediaItem, PlannedRoute, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
-import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
+import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { formatCoords } from '@/lib/units';
 import {
   buildSegmentedTrackGeoJson,
@@ -587,6 +587,12 @@ export default function MapPage() {
     // Add navigation controls
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
+    const detachFallback = attachOpenWatersFallback(
+      map,
+      () => prevLayerRef.current === 'openwaters',
+      () => setLayer('seamap'),
+    );
+
     map.on('load', () => {
       updateMapData(map, track);
     });
@@ -606,6 +612,7 @@ export default function MapPage() {
     const resizeObserver = new ResizeObserver(() => map.resize());
     resizeObserver.observe(mapContainerRef.current);
     return () => {
+      detachFallback();
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;

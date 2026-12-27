@@ -5,7 +5,7 @@ import Link from 'next/link';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MediaItem, portalApi, PortalVoyageDetail } from '@/lib/api';
-import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
+import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import {
   buildSegmentedTrackGeoJson,
   computeSplitTrackStats,
@@ -215,8 +215,17 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
+    const detachFallback = attachOpenWatersFallback(
+      map,
+      () => prevLayerRef.current === 'openwaters',
+      () => setLayer('seamap'),
+    );
     map.on('load', () => drawOverlayLayers(map));
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(mapContainerRef.current);
     return () => {
+      detachFallback();
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
       replayMarkerRef.current = null;
@@ -482,7 +491,7 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
       {/* Main split view */}
       <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden relative">
         {/* Left: Map */}
-        <div className="flex-1 lg:w-3/5 h-[55vh] lg:h-full relative border-b lg:border-b-0 lg:border-r border-white/[0.06]">
+        <div className="w-full lg:w-3/5 min-h-[420px] h-[55vh] lg:h-full lg:flex-1 relative bg-[#0c1b2e] border-b lg:border-b-0 lg:border-r border-white/[0.06]">
           <div ref={mapContainerRef} className="w-full h-full" />
 
           {/* Replay Bar */}
@@ -660,10 +669,12 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
                       {isPlaying ? (
                         <div className="aspect-video w-full">
                           <iframe
-                            src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1`}
+                            src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`}
                             title="YouTube video z cesty"
                             className="w-full h-full"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            referrerPolicy="strict-origin-when-cross-origin"
+                            loading="eager"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                             allowFullScreen
                           />
                         </div>
@@ -700,6 +711,47 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Photo & Media Gallery */}
+          {media.length > 0 && (
+            <div className="p-5 border-b border-white/[0.06] space-y-3 bg-[#0f1011]/20">
+              <h2 className="text-xs font-semibold text-indigo-300 uppercase tracking-wider flex items-center gap-1.5">
+                <span>📷</span>
+                <span>Fotogalerie cesty ({media.length})</span>
+              </h2>
+              <div className="grid grid-cols-3 gap-2">
+                {media.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setLightboxMedia(m)}
+                    title={m.caption || (m.type === 'video' ? 'Video z cesty' : 'Fotografie z cesty')}
+                    className="group relative aspect-square rounded-lg overflow-hidden bg-slate-900 border border-white/[0.07] hover:border-cyan-400/60 transition"
+                  >
+                    <img
+                      src={m.thumbnail_url || m.url}
+                      alt={m.caption || 'Médium z cesty'}
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
+                    />
+                    {m.type === 'video' && (
+                      <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-purple-900/90 text-[10px] text-purple-100">
+                        🎬
+                      </span>
+                    )}
+                    {typeof m.gps_latitude === 'number' && typeof m.gps_longitude === 'number' && (
+                      <span
+                        className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-950/90 border border-emerald-400/60 flex items-center justify-center text-[9px]"
+                        title="Má GPS polohu na mapě"
+                      >
+                        📍
+                      </span>
+                    )}
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -816,6 +868,34 @@ export default function PublicVoyageClient({ handle, slug }: { handle: string; s
                   {formatVideoDuration(lightboxMedia.duration_s)}
                 </span>
               ) : null}
+              {media.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idx = media.findIndex((x) => x.id === lightboxMedia.id);
+                      const prevIdx = idx <= 0 ? media.length - 1 : idx - 1;
+                      setLightboxMedia(media[prevIdx]);
+                    }}
+                    className="px-3 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
+                    aria-label="Předchozí"
+                  >
+                    ← Předchozí
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const idx = media.findIndex((x) => x.id === lightboxMedia.id);
+                      const nextIdx = idx >= media.length - 1 ? 0 : idx + 1;
+                      setLightboxMedia(media[nextIdx]);
+                    }}
+                    className="px-3 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
+                    aria-label="Další"
+                  >
+                    Další →
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => setLightboxMedia(null)}

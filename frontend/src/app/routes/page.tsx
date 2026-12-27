@@ -17,7 +17,7 @@ import {
   RoutingProvider,
   vesselsApi,
 } from '@/lib/api';
-import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
+import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { formatCoords } from '@/lib/units';
 
 interface VesselItem {
@@ -232,13 +232,17 @@ export default function RoutesPlannerPage() {
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
 
-    map.on('error', () => {
-      if (prevLayerRef.current === 'openwaters' && !styleFallbackDoneRef.current) {
-        styleFallbackDoneRef.current = true;
-        setLayer('seamap');
-        setNotice('Externí vektorový styl OpenWaters není dostupný — přepnuto na OpenSeaMap.');
-      }
-    });
+    const detachFallback = attachOpenWatersFallback(
+      map,
+      () => prevLayerRef.current === 'openwaters',
+      () => {
+        if (!styleFallbackDoneRef.current) {
+          styleFallbackDoneRef.current = true;
+          setLayer('seamap');
+          setNotice('Externí vektorový styl OpenWaters není dostupný — přepnuto na OpenSeaMap.');
+        }
+      },
+    );
 
     map.on('click', (e: any) => {
       const target = e.originalEvent?.target as HTMLElement | null;
@@ -260,6 +264,7 @@ export default function RoutesPlannerPage() {
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(mapContainerRef.current);
     return () => {
+      detachFallback();
       ro.disconnect();
       map.remove();
       mapRef.current = null;

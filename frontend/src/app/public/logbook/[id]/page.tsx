@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { publicApi, routesApi, MediaItem, PlannedRoute } from '@/lib/api';
-import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
+import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { API_BASE } from '@/lib/paths';
 import { formatCoords } from '@/lib/units';
 import {
@@ -189,8 +189,17 @@ export default function PublicLogbookViewPage() {
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-left');
+    const detachFallback = attachOpenWatersFallback(
+      map,
+      () => prevLayerRef.current === 'openwaters',
+      () => setLayer('seamap'),
+    );
     map.on('load', () => drawPublicRoute(map, track));
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(mapContainerRef.current);
     return () => {
+      detachFallback();
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -412,7 +421,7 @@ export default function PublicLogbookViewPage() {
       {/* Main split view */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
         {/* Left Side: Map Container */}
-        <div className="flex-1 md:w-3/5 h-1/2 md:h-full relative border-b md:border-b-0 md:border-r border-white/[0.05]">
+        <div className="w-full md:w-3/5 h-1/2 md:h-full md:flex-1 relative bg-[#0c1b2e] border-b md:border-b-0 md:border-r border-white/[0.05]">
           <div ref={mapContainerRef} className="w-full h-full" />
           
           {/* Compact Cinematic Replay bar */}

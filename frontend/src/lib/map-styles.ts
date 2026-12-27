@@ -140,3 +140,36 @@ export function getMapStyle(layerType: MapLayerId): any {
 
   return style;
 }
+
+/**
+ * Attach a one-shot fallback listener on a MapLibre map instance so that if the
+ * OpenWaters vector chart style or its tiles fail to load (e.g. HTTP 403 from a
+ * strict Referrer-Policy / privacy extension or upstream outage), the map cleanly
+ * switches to the OpenStreetMap + OpenSeaMap raster style instead of staying blank.
+ */
+export function attachOpenWatersFallback(
+  map: any,
+  isOpenWatersActive: () => boolean,
+  onFallbackToSeamap: () => void,
+): () => void {
+  let triggered = false;
+  const handler = (ev: any) => {
+    if (triggered || !isOpenWatersActive()) return;
+    const status = ev?.error?.status ?? ev?.status;
+    const msg = String(ev?.error?.message || ev?.message || '').toLowerCase();
+    const isOwError =
+      msg.includes('openwaters') ||
+      msg.includes('versatiles') ||
+      msg.includes('freenauticalchart') ||
+      (typeof status === 'number' && status >= 400) ||
+      !map.isStyleLoaded();
+    if (isOwError) {
+      triggered = true;
+      onFallbackToSeamap();
+    }
+  };
+  map.on('error', handler);
+  return () => {
+    map.off('error', handler);
+  };
+}

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { portalApi, PortalProfile, PortalVoyageSummary } from '@/lib/api';
-import { getMapStyle } from '@/lib/map-styles';
+import { attachOpenWatersFallback, getMapStyle } from '@/lib/map-styles';
 import { API_BASE, appPath } from '@/lib/paths';
 
 const VOYAGE_COLORS = [
@@ -177,9 +177,23 @@ export default function PublicProfileView({ handle }: { handle: string }) {
       }
     };
 
+    let activeStyle: 'openwaters' | 'seamap' = 'openwaters';
+    const detachFallback = attachOpenWatersFallback(
+      map,
+      () => activeStyle === 'openwaters',
+      () => {
+        activeStyle = 'seamap';
+        map.setStyle(getMapStyle('seamap'));
+        map.once('style.load', drawTracks);
+      },
+    );
     map.on('load', drawTracks);
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(mapContainerRef.current);
 
     return () => {
+      detachFallback();
+      ro.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -388,7 +402,7 @@ export default function PublicProfileView({ handle }: { handle: string }) {
               <h2 className="text-sm font-semibold text-slate-100">🗺️ Přehledová mapa všech veřejných cest</h2>
               <span className="text-[11px] text-slate-400">OpenWaters Seamap · klikněte na trasu</span>
             </div>
-            <div ref={mapContainerRef} className="w-full h-[360px] sm:h-[420px]" />
+            <div ref={mapContainerRef} className="w-full h-[360px] sm:h-[420px] bg-[#0c1b2e]" />
           </section>
         )}
 
