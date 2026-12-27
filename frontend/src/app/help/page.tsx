@@ -173,6 +173,35 @@ export default function HelpPage() {
                 <li><strong>Garmin inReach KML poller:</strong> periodické načítání satelitní polohy ze sdíleného KML odkazu.</li>
                 <li><strong>SSE live stream &amp; Auto-State Machine (Voda vs. Souš):</strong> živé aktualizace na mapě i veřejném widgetu a automatické přepínání stavů <code className="font-mono-custom text-[11px] bg-white/[0.05] px-1.5 py-0.5 rounded text-[#7170ff]">MOORED</code>, <code className="font-mono-custom text-[11px] bg-white/[0.05] px-1.5 py-0.5 rounded text-[#7170ff]">ANCHORED</code>, <code className="font-mono-custom text-[11px] bg-white/[0.05] px-1.5 py-0.5 rounded text-[#7170ff]">UNDERWAY_SAIL</code>, <code className="font-mono-custom text-[11px] bg-white/[0.05] px-1.5 py-0.5 rounded text-[#7170ff]">UNDERWAY_MOTOR</code> i výletu na pevnině <code className="font-mono-custom text-[11px] bg-white/[0.05] px-1.5 py-0.5 rounded text-orange-300">ASHORE</code> (40 m hloubkový mesh + výjimka mariny; výlety po břehu se měří zvlášť v km a nezkreslují NM lodi).</li>
               </ul>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-3 space-y-1">
+                  <div className="text-xs font-semibold text-white">🤖 Android</div>
+                  <p className="text-[11px] text-[#8a8f98] leading-relaxed">
+                    Doporučujeme open-source <strong>Traccar Client</strong> (OsmAnd + Foreground service + offline SQLite) nebo <strong>OwnTracks</strong> (<code>.otrc</code> profil / QR). Nastavte baterii na <em>Bez omezení</em>.
+                  </p>
+                </div>
+                <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-3 space-y-1">
+                  <div className="text-xs font-semibold text-white">🍎 iPhone (iOS)</div>
+                  <p className="text-[11px] text-[#8a8f98] leading-relaxed">
+                    <strong>Traccar Client</strong> nebo <strong>OwnTracks</strong> z App Store s QR kódem z <Link href="/map" className="text-[#7170ff] hover:underline">/map</Link>. Povolte polohu <em>Vždy</em>, <em>Přesná poloha</em> a <em>Aktualizace na pozadí</em>.
+                  </p>
+                </div>
+                <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-3 space-y-1">
+                  <div className="text-xs font-semibold text-white">🪟 Windows</div>
+                  <p className="text-[11px] text-[#8a8f98] leading-relaxed">
+                    Instalace jako PWA v Edge/Chrome (ikona na ploše, offline režim). Na navigačním stolku lze zapnout vestavěný vysílač polohy na <Link href="/map" className="text-[#7170ff] hover:underline">/map</Link> a hromadný import GPX/fotek.
+                  </p>
+                </div>
+                <div className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-3 space-y-1">
+                  <div className="text-xs font-semibold text-white">🐧 Linux / OpenPlotter</div>
+                  <p className="text-[11px] text-[#8a8f98] leading-relaxed">
+                    PWA v Chromium/Brave i přímé napojení lodního Raspberry Pi (<strong>OpenPlotter, OpenCPN, gpsd, Signal K</strong>) na endpoint <code>/api/v1/tracking/ingest/signalk</code>.
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-slate-300 bg-cyan-950/30 border border-cyan-700/40 rounded p-3">
+                🧭 <strong>Průvodce „Připojit telefon / PC za 30 s“</strong> s lokálně generovaným QR kódem a <code>.otrc</code> profilem najdete přímo na <Link href="/map" className="text-cyan-300 underline hover:text-cyan-200">/map</Link> → nastavení sledování lodě.
+              </p>
               <p className="text-xs text-slate-400 bg-white/[0.02] border border-white/[0.06] rounded p-3">
                 ℹ️ <em>Poznámka:</em> Telegram bot je v této produkční instanci záměrně vypnutý ve prospěch nativní PWA aplikace a přímých GPS/satelitních vstupů.
               </p>
