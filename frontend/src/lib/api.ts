@@ -57,7 +57,7 @@ function clearAuthAndRedirect() {
   }
 }
 
-async function fetchWithAuth(path: string, init: RequestInit, token?: string, skipRefresh = false): Promise<Response> {
+export async function fetchWithAuth(path: string, init: RequestInit, token?: string, skipRefresh = false): Promise<Response> {
   const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') || undefined : undefined);
   const headers = new Headers(init.headers || {});
   if (authToken && !headers.has('Authorization')) {
@@ -129,7 +129,31 @@ async function apiFetch<T = any>(path: string, options: FetchOptions = {}): Prom
   }
 }
 
-// Auth API
+// Auth & Profile API
+export interface SocialLinks {
+  youtube_url?: string | null;
+  facebook_url?: string | null;
+  instagram_url?: string | null;
+  website_url?: string | null;
+  webhook_url?: string | null;
+}
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  email: string;
+  full_name?: string | null;
+  role?: string;
+  is_active?: boolean;
+  handle?: string | null;
+  bio?: string | null;
+  home_port?: string | null;
+  traveler_mode?: 'sailor' | 'traveler' | string;
+  social_links?: SocialLinks | null;
+  avatar_url?: string | null;
+  created_at?: string | null;
+}
+
 export const authApi = {
   login: (username: string, password: string) =>
     apiFetch<{ access_token: string; refresh_token: string }>('/auth/login/json', {
@@ -141,7 +165,30 @@ export const authApi = {
     apiFetch('/auth/register', { method: 'POST', body: data }),
 
   getMe: (token: string) =>
-    apiFetch('/auth/me', { token }),
+    apiFetch<UserProfile>('/auth/me', { token }),
+
+  updateProfile: (
+    data: {
+      full_name?: string | null;
+      handle?: string | null;
+      bio?: string | null;
+      home_port?: string | null;
+      traveler_mode?: 'sailor' | 'traveler';
+      social_links?: SocialLinks;
+    },
+    token: string,
+  ) => apiFetch<UserProfile>('/auth/me/profile', { method: 'PUT', body: data, token }),
+
+  uploadAvatar: async (file: File, token?: string): Promise<UserProfile> => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetchWithAuth('/auth/me/avatar', { method: 'POST', body: fd }, token);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+      throw new ApiError(err.detail || 'Nahrání loga/avataru selhalo', res.status);
+    }
+    return res.json();
+  },
 
   deleteAccount: (token: string) =>
     apiFetch('/auth/me', { method: 'DELETE', token }),
@@ -166,6 +213,8 @@ export const logbooksApi = {
   create: (data: Record<string, unknown>, token: string) =>
     apiFetch('/logbooks', { method: 'POST', body: data, token }),
   get: (id: string, token: string) => apiFetch(`/logbooks/${id}`, { token }),
+  update: (id: string, data: Record<string, unknown>, token: string) =>
+    apiFetch(`/logbooks/${id}`, { method: 'PUT', body: data, token }),
   close: (id: string, token: string) =>
     apiFetch(`/logbooks/${id}/close`, { method: 'POST', token }),
   delete: (id: string, token: string) =>
@@ -975,3 +1024,196 @@ export interface BestDepartureResult {
   boat: OrcBoat;
   options: BestDepartureOption[];
 }
+
+// Public Portal API (Stage 1: /@handle & /@handle/slug)
+export interface PortalVoyageSummary {
+  id: string;
+  title: string;
+  slug: string;
+  vessel_name: string;
+  voyage_from?: string | null;
+  voyage_to?: string | null;
+  voyage_type?: 'sailing' | 'travel' | string;
+  visibility?: 'public' | 'unlisted' | 'private' | string;
+  started_at?: string | null;
+  ended_at?: string | null;
+  sea_distance_nm: number;
+  ashore_distance_km: number;
+  entries_count: number;
+  media_count: number;
+  youtube_video_urls?: string[];
+  preview_coords: [number, number][];
+}
+
+export interface PortalProfile {
+  handle: string;
+  display_name: string;
+  bio?: string | null;
+  home_port?: string | null;
+  traveler_mode?: 'sailor' | 'traveler' | string;
+  social_links?: SocialLinks | null;
+  avatar_url?: string | null;
+  stats: {
+    voyages_count: number;
+    total_sea_nm: number;
+    total_ashore_km: number;
+    entries_count: number;
+    media_count: number;
+  };
+  voyages: PortalVoyageSummary[];
+}
+
+export interface PortalVoyageDetail {
+  owner: {
+    handle: string;
+    display_name: string;
+    bio?: string | null;
+    home_port?: string | null;
+    traveler_mode?: 'sailor' | 'traveler' | string;
+    social_links?: SocialLinks | null;
+    avatar_url?: string | null;
+  };
+  logbook: {
+    id: string;
+    vessel_id: string;
+    vessel_name: string;
+    title: string;
+    slug: string;
+    voyage_from?: string | null;
+    voyage_to?: string | null;
+    voyage_type?: 'sailing' | 'travel' | string;
+    visibility?: 'public' | 'unlisted' | 'private' | string;
+    status: string;
+    started_at?: string | null;
+    ended_at?: string | null;
+    youtube_video_urls?: string[];
+  };
+  stats: {
+    sea_distance_nm: number;
+    ashore_distance_km: number;
+    entries_count: number;
+    media_count: number;
+  };
+  entries: Array<Record<string, any>>;
+  gps_track: Array<Record<string, any>>;
+  media: MediaItem[];
+  planned_routes: PlannedRoute[];
+}
+
+export interface PortalDiscoverResponse {
+  creators: Array<{
+    handle: string;
+    display_name: string;
+    bio?: string | null;
+    home_port?: string | null;
+    traveler_mode?: string;
+    avatar_url?: string | null;
+    voyages_count?: number;
+    total_sea_nm?: number;
+    total_ashore_km?: number;
+  }>;
+  voyages: Array<PortalVoyageSummary & {
+    handle?: string;
+    owner_handle?: string;
+    display_name?: string;
+    owner_name?: string;
+  }>;
+}
+
+async function publicPortalFetch<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { method: 'GET' });
+  if (!res.ok) {
+    let msg = `API error: ${res.status}`;
+    try {
+      const err = await res.json();
+      if (typeof err?.detail === 'string') msg = err.detail;
+    } catch {}
+    throw new ApiError(msg, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const portalApi = {
+  discover: () => publicPortalFetch<PortalDiscoverResponse>('/portal/discover'),
+  getProfile: (handle: string) =>
+    publicPortalFetch<PortalProfile>(`/portal/u/${encodeURIComponent(handle)}`),
+  getVoyage: (handle: string, slug: string) =>
+    publicPortalFetch<PortalVoyageDetail>(
+      `/portal/u/${encodeURIComponent(handle)}/${encodeURIComponent(slug)}`,
+    ),
+};
+
+// AI Content Studio & MP4 Recap Video API (Stage 2)
+export interface SocialDraft {
+  id: string;
+  logbook_id: string;
+  channel: 'facebook' | 'instagram' | 'article' | 'youtube' | 'video_recap' | string;
+  title?: string | null;
+  body?: string | null;
+  hashtags?: string[] | string | null;
+  status?: string;
+  language?: string;
+  video_aspect?: string | null;
+  video_duration_s?: number | null;
+  video_url?: string | null;
+  published_at?: string | null;
+  webhook_status?: string | null;
+  ai_powered?: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+  metadata?: Record<string, any> | null;
+}
+
+export const studioApi = {
+  listDrafts: (logbookId: string, token: string) =>
+    apiFetch<SocialDraft[]>(`/studio/logbook/${logbookId}/drafts`, { token }),
+
+  generate: (
+    logbookId: string,
+    data: { channel: 'facebook' | 'instagram' | 'article' | 'youtube'; language?: string },
+    token: string,
+  ) =>
+    apiFetch<SocialDraft>(`/studio/logbook/${logbookId}/generate`, {
+      method: 'POST',
+      body: { channel: data.channel, language: data.language || 'cs' },
+      token,
+    }),
+
+  updateDraft: (
+    draftId: string,
+    data: { title?: string; body?: string; hashtags?: string[] | string; status?: string },
+    token: string,
+  ) => apiFetch<SocialDraft>(`/studio/drafts/${draftId}`, { method: 'PUT', body: data, token }),
+
+  deleteDraft: (draftId: string, token: string) =>
+    apiFetch<{ status: string }>(`/studio/drafts/${draftId}`, { method: 'DELETE', token }),
+
+  publishWebhook: (draftId: string, token: string) =>
+    apiFetch<SocialDraft>(`/studio/drafts/${draftId}/publish-webhook`, { method: 'POST', token }),
+
+  renderVideo: (
+    logbookId: string,
+    data: { aspect: '16:9' | '9:16'; slide_duration_s?: number },
+    token: string,
+  ) =>
+    apiFetch<SocialDraft>(`/studio/logbook/${logbookId}/render-video`, {
+      method: 'POST',
+      body: { aspect: data.aspect, slide_duration_s: data.slide_duration_s ?? 3.0 },
+      token,
+    }),
+
+  fetchVideoBlobUrl: async (draftId: string, token?: string): Promise<string> => {
+    const res = await fetchWithAuth(`/studio/recap/${draftId}/video`, { method: 'GET' }, token);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let detail = `Nelze načíst MP4 video (HTTP ${res.status})`;
+      try {
+        const parsed = text ? JSON.parse(text) : null;
+        if (parsed?.detail) detail = String(parsed.detail);
+      } catch {}
+      throw new ApiError(detail, res.status);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+};

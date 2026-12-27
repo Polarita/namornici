@@ -3,7 +3,7 @@ import { appPath } from '@/lib/paths';
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { modulesApi, authApi, aiApi, routesApi, AiStatusResponse, RoutingProvider } from '@/lib/api';
+import { modulesApi, authApi, aiApi, routesApi, AiStatusResponse, RoutingProvider, UserProfile } from '@/lib/api';
 import { useTranslation, Language } from '@/lib/i18n';
 import Navbar from '@/components/Navbar';
 
@@ -32,6 +32,24 @@ export default function SettingsPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Public profile & social links
+  const [profileHandle, setProfileHandle] = useState('');
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profileHomePort, setProfileHomePort] = useState('');
+  const [profileBio, setProfileBio] = useState('');
+  const [travelerMode, setTravelerMode] = useState<'sailor' | 'traveler'>('sailor');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [websiteUrl, setWebsiteUrl] = useState('');
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
+  const [copiedProfileUrl, setCopiedProfileUrl] = useState(false);
+
   const [mounted, setMounted] = useState(false);
   const [token, setToken] = useState<string | null>(null);
 
@@ -48,6 +66,90 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const hydrateProfile = (me: UserProfile) => {
+    setProfileAvatarUrl(me.avatar_url || null);
+    setProfileHandle(me.handle ? String(me.handle).replace(/^@+/, '') : '');
+    setProfileFullName(me.full_name || '');
+    setProfileHomePort(me.home_port || '');
+    setProfileBio(me.bio || '');
+    setTravelerMode(me.traveler_mode === 'traveler' ? 'traveler' : 'sailor');
+    const links = me.social_links || {};
+    setYoutubeUrl(links.youtube_url || '');
+    setFacebookUrl(links.facebook_url || '');
+    setInstagramUrl(links.instagram_url || '');
+    setWebsiteUrl(links.website_url || '');
+    setWebhookUrl(links.webhook_url || '');
+  };
+
+  const cleanHandle = profileHandle.trim().replace(/^@+/, '').toLowerCase();
+  const profilePreviewUrl = cleanHandle
+    ? `https://denik.namornici.online/@${cleanHandle}`
+    : 'https://denik.namornici.online/@vas-handle';
+
+  const handleCopyProfileUrl = () => {
+    if (!cleanHandle) return;
+    const url = profilePreviewUrl;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setCopiedProfileUrl(true);
+    setTimeout(() => setCopiedProfileUrl(false), 2500);
+  };
+
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !token) return;
+    setAvatarUploading(true);
+    setProfileErr(null);
+    setProfileMsg(null);
+    try {
+      const updated = await authApi.uploadAvatar(file, token);
+      hydrateProfile(updated);
+      setProfileAvatarUrl(updated.avatar_url ? `${updated.avatar_url}?t=${Date.now()}` : null);
+      setProfileMsg('✅ Logo / avatar profilu bylo nahráno.');
+      setTimeout(() => setProfileMsg(null), 4000);
+    } catch (err: any) {
+      setProfileErr(err?.message || 'Nepodařilo se nahrát logo/avatar.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setProfileSaving(true);
+    setProfileMsg(null);
+    setProfileErr(null);
+    try {
+      const updated = await authApi.updateProfile(
+        {
+          full_name: profileFullName.trim() || null,
+          handle: cleanHandle || null,
+          home_port: profileHomePort.trim() || null,
+          bio: profileBio.trim() || null,
+          traveler_mode: travelerMode,
+          social_links: {
+            youtube_url: youtubeUrl.trim() || null,
+            facebook_url: facebookUrl.trim() || null,
+            instagram_url: instagramUrl.trim() || null,
+            website_url: websiteUrl.trim() || null,
+            webhook_url: webhookUrl.trim() || null,
+          },
+        },
+        token,
+      );
+      hydrateProfile(updated);
+      setProfileMsg('✅ Veřejný profil a sociální odkazy byly uloženy.');
+      setTimeout(() => setProfileMsg(null), 4000);
+    } catch (err: any) {
+      setProfileErr(err?.message || 'Nepodařilo se uložit profil.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const fetchSettingsData = async () => {
     if (!mounted || !token) return;
     setLoading(true);
@@ -59,6 +161,9 @@ export default function SettingsPage() {
         routesApi.providers(token).then((r) => r?.providers || []).catch(() => [] as RoutingProvider[]),
       ]);
       setIsAdmin(me?.role === 'admin');
+      if (me) {
+        hydrateProfile(me);
+      }
       setModules(modList as Module[]);
       setAiStatus(aiInfo);
       setRoutingProviders(routeProv);
@@ -176,6 +281,228 @@ export default function SettingsPage() {
             {statusMsg}
           </div>
         )}
+
+        <section className="bg-slate-900 rounded-xl p-6 border border-slate-800 shadow space-y-5">
+          <div>
+            <h2 className="text-slate-100 font-semibold flex items-center gap-2">
+              🪪 Veřejný profil, @handle &amp; Sociální sítě
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Nastavte si veřejnou portálovou stránku pro sdílení cest a odkazů pro Njořðr AI Studio.
+            </p>
+          </div>
+
+          {profileErr && (
+            <div role="alert" className="p-3 bg-red-950/60 border border-red-800 rounded-lg text-red-200 text-xs">
+              {profileErr}
+            </div>
+          )}
+
+          {profileMsg && (
+            <div className="p-3 bg-emerald-950/60 border border-emerald-800 rounded-lg text-emerald-200 text-xs">
+              {profileMsg}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            <div className="flex items-center gap-4 pb-3 border-b border-slate-800">
+              {profileAvatarUrl ? (
+                <img
+                  src={profileAvatarUrl}
+                  alt="Logo / avatar kapitána"
+                  className="w-16 h-16 rounded-2xl object-cover border border-cyan-400/40 bg-slate-950 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl shrink-0">
+                  {travelerMode === 'traveler' ? '🧭' : '⛵'}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-200">Logo / avatar veřejného profilu</div>
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-cyan-200 cursor-pointer transition">
+                  <span>{avatarUploading ? 'Nahrávám…' : '📤 Nahrát PNG / JPG / WEBP'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleAvatarChange}
+                    disabled={avatarUploading}
+                    className="hidden"
+                  />
+                </label>
+                <p className="text-[11px] text-slate-500">Max 5 MB, automaticky zmenšeno na max 512×512 px.</p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Veřejný @handle
+              </label>
+              <div className="flex items-center bg-slate-800 border border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-cyan-500">
+                <span className="px-3 py-2.5 text-slate-400 bg-slate-800/80 border-r border-slate-700 text-sm font-mono">@</span>
+                <input
+                  type="text"
+                  value={profileHandle}
+                  onChange={(e) => setProfileHandle(e.target.value.replace(/^@+/, '').replace(/[^a-zA-Z0-9_-]/g, ''))}
+                  placeholder="kapitan-jan"
+                  className="flex-1 px-3 py-2.5 bg-transparent text-slate-100 text-sm focus:outline-none font-mono"
+                  maxLength={40}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2">
+                <span className="text-xs font-mono text-cyan-300 break-all">{profilePreviewUrl}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!cleanHandle}
+                    onClick={handleCopyProfileUrl}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 rounded text-xs text-slate-200 transition"
+                  >
+                    {copiedProfileUrl ? '✅ Zkopírováno' : '📋 Kopírovat odkaz'}
+                  </button>
+                  {cleanHandle && (
+                    <a
+                      href={appPath(`/@${cleanHandle}`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1 bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 rounded text-xs text-cyan-200 transition"
+                    >
+                      Otevřít ↗
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Zobrazované jméno</label>
+                <input
+                  type="text"
+                  value={profileFullName}
+                  onChange={(e) => setProfileFullName(e.target.value)}
+                  placeholder="Např. Jan Novák"
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">Domovský přístav / město</label>
+                <input
+                  type="text"
+                  value={profileHomePort}
+                  onChange={(e) => setProfileHomePort(e.target.value)}
+                  placeholder="Např. Split / Praha"
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">Bio / O mně</label>
+              <textarea
+                rows={3}
+                value={profileBio}
+                onChange={(e) => setProfileBio(e.target.value)}
+                placeholder="Krátké představení pro návštěvníky vašeho veřejného profilu..."
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-2">Režim profilu</label>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setTravelerMode('sailor')}
+                  className={`flex-1 px-4 py-2.5 rounded-lg border text-sm font-semibold transition ${
+                    travelerMode === 'sailor'
+                      ? 'bg-cyan-600/30 border-cyan-500 text-cyan-100'
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  ⛵ Námořník
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTravelerMode('traveler')}
+                  className={`flex-1 px-4 py-2.5 rounded-lg border text-sm font-semibold transition ${
+                    travelerMode === 'traveler'
+                      ? 'bg-orange-600/30 border-orange-500 text-orange-100'
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  🧭 Cestovatel
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-800 space-y-3">
+              <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Sociální sítě &amp; Webhook</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">YouTube kanál</label>
+                  <input
+                    type="url"
+                    value={youtubeUrl}
+                    onChange={(e) => setYoutubeUrl(e.target.value)}
+                    placeholder="https://youtube.com/@..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Facebook</label>
+                  <input
+                    type="url"
+                    value={facebookUrl}
+                    onChange={(e) => setFacebookUrl(e.target.value)}
+                    placeholder="https://facebook.com/..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Instagram</label>
+                  <input
+                    type="url"
+                    value={instagramUrl}
+                    onChange={(e) => setInstagramUrl(e.target.value)}
+                    placeholder="https://instagram.com/..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Web / Blog</label>
+                  <input
+                    type="url"
+                    value={websiteUrl}
+                    onChange={(e) => setWebsiteUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Webhook URL (Make / n8n / Discord)</label>
+                <input
+                  type="url"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://hook.eu1.make.com/..."
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Používá se při odeslání hotových příspěvků z AI Studia přes tlačítko „Odeslat na Webhook“.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={profileSaving}
+              className="w-full px-4 py-2.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white rounded-lg font-semibold text-sm transition shadow-lg shadow-cyan-500/15"
+            >
+              {profileSaving ? 'Ukládám profil…' : 'Uložit profil a sociální odkazy'}
+            </button>
+          </form>
+        </section>
 
         <section className="bg-slate-900 rounded-xl p-6 border border-slate-800 shadow">
           <h2 className="text-slate-100 font-semibold mb-4 flex items-center gap-2">{t('settings.lang_title')}</h2>

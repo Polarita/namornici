@@ -21,7 +21,12 @@ def require_logbook(db, logbook_id, user=None, *, public=False, owner_only=False
     if logbook is None:
         raise HTTPException(404, "Logbook not found")
     if public:
-        if logbook.is_public is not True:
+        allowed = (
+            logbook.visibility == "unlisted"
+            or (logbook.visibility == "public" and logbook.is_public is not False)
+            or (logbook.visibility is None and logbook.is_public is True)
+        )
+        if not allowed:
             raise HTTPException(403, "This logbook is private")
     else:
         # Unassigned historical logbooks have no provable owner: fail closed.

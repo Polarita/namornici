@@ -693,3 +693,174 @@ async def get_ai_status(*, refresh: bool = False) -> dict:
         },
         "public_registration_enabled": bool(settings.ALLOW_PUBLIC_REGISTRATION),
     }
+
+
+def _parse_social_json_or_fallback(raw: str, fallback_title: str, fallback_tags: list[str]) -> dict:
+    import json as _json
+
+    cleaned = (raw or "").strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    try:
+        parsed = _json.loads(cleaned)
+        if isinstance(parsed, dict) and parsed.get("body"):
+            tags = parsed.get("hashtags")
+            if isinstance(tags, list):
+                norm_tags = [str(t).strip() for t in tags if str(t).strip()]
+            else:
+                norm_tags = fallback_tags
+            return {
+                "title": str(parsed.get("title") or fallback_title).strip()[:255],
+                "body": str(parsed.get("body")).strip(),
+                "hashtags": norm_tags[:20],
+            }
+    except Exception:
+        pass
+    return {"title": fallback_title[:255], "body": cleaned, "hashtags": fallback_tags}
+
+
+async def generate_social_draft_content(
+    channel: str,
+    vessel_name: str,
+    voyage_title: str,
+    stats: dict,
+    entries_summary: str,
+    public_url: str,
+    language: str = "cs",
+) -> dict:
+    """Generate social media / article / YouTube draft for a voyage with deterministic per-channel fallback."""
+    ch = (channel or "facebook").strip().lower()
+    sea_nm = float(stats.get("sea_distance_nm") or 0.0)
+    ashore_km = float(stats.get("ashore_distance_km") or 0.0)
+    entries_cnt = int(stats.get("entries_count") or 0)
+    media_cnt = int(stats.get("media_count") or 0)
+    route_from = (stats.get("voyage_from") or "").strip()
+    route_to = (stats.get("voyage_to") or "").strip()
+    route_str = f"{route_from} → {route_to}" if (route_from and route_to) else (route_from or route_to or vessel_name)
+    highlights = (entries_summary or "").strip()
+    highlights_short = highlights[:450] if highlights else "Klidná plavba a nové zážitky na trase."
+
+    stats_parts = []
+    if sea_nm > 0 or ashore_km == 0:
+        stats_parts.append(f"{sea_nm:.1f} NM na moři")
+    if ashore_km > 0:
+        stats_parts.append(f"{ashore_km:.1f} km na souši")
+    stats_parts.append(f"{entries_cnt} zápisů")
+    if media_cnt > 0:
+        stats_parts.append(f"{media_cnt} fotografií/videí")
+    stats_line = " | ".join(stats_parts)
+
+    base_tags = ["#namornici", "#lodnidenik", "#cestovani", "#plavba" if sea_nm > 0 or ashore_km == 0 else "#vyprava"]
+
+    if ch == "instagram":
+        fb_title = f"{voyage_title} — Instagram"
+        fb_tags = base_tags + ["#jachting", "#more", "#traveldiary", "#sailinglife"]
+        fb_body = (
+            f"⚓ {voyage_title} ({route_str})\n"
+            f"⛵ {vessel_name}\n\n"
+            f"{stats_line}\n\n"
+            f"{highlights_short.splitlines()[0][:220]}\n\n"
+            f"Celý deník a mapa: {public_url}"
+        )
+    elif ch == "article":
+        fb_title = f"{voyage_title}: reportáž z cesty ({route_str})"
+        fb_tags = base_tags + ["#reportaz", "#expedice"]
+        fb_body = (
+            f"# {voyage_title}\n\n"
+            f"Cesta **{route_str}** na palubě **{vessel_name}** je zaznamenána v digitálním lodním deníku.\n\n"
+            f"## Trasa a statistiky\n"
+            f"- Vzdálenost na moři: {sea_nm:.1f} NM\n"
+            f"- Vzdálenost na souši: {ashore_km:.1f} km\n"
+            f"- Počet zápisů: {entries_cnt}\n"
+            f"- Počet médií: {media_cnt}\n\n"
+            f"## Ze zápisníku\n"
+            f"{highlights or 'Zápisky budou postupně doplněny.'}\n\n"
+            f"## Interaktivní mapa a celý deník\n"
+            f"Prohlédněte si trasu a detaily na {public_url}."
+        )
+    elif ch == "youtube":
+        fb_title = f"{voyage_title} | {route_str} | {vessel_name}"
+        fb_tags = base_tags + ["#youtube", "#vlog", "#sailingvlog"]
+        fb_body = (
+            f"{voyage_title} — záznam cesty {route_str} ({vessel_name}).\n\n"
+            f"📊 Statistiky:\n"
+            f"• Na moři: {sea_nm:.1f} NM\n"
+            f"• Na souši: {ashore_km:.1f} km\n"
+            f"• Zápisů: {entries_cnt}, médií: {media_cnt}\n\n"
+            f"📝 Hlavní momenty:\n{highlights_short}\n\n"
+            f"🗺️ Interaktivní mapa a lodní deník:\n{public_url}\n\n"
+            f"Dejte odběr, ať vám neutečou další plavby!"
+        )
+    else:
+        fb_title = f"{voyage_title} ({route_str})"
+        fb_tags = base_tags + ["#jachting", "#denik"]
+        fb_body = (
+            f"Nový záznam z cesty {voyage_title} ({route_str}) na {vessel_name}!\n\n"
+            f"{stats_line}\n\n"
+            f"{highlights_short}\n\n"
+            f"Kompletní mapa a deník: {public_url}"
+        )
+
+    channel_instructions = {
+        "facebook": "poutavý příspěvek na Facebook (4–7 vět, přirozený tón, zmíní statistiky a odkaz na deník)",
+        "instagram": "stručný vizuální popisek na Instagram (max 6 krátkých řádků, vhodná emoji, důraz na atmosféru)",
+        "article": "článek/reportáž v Markdownu s nadpisy (## Trasa a statistiky, ## Ze zápisníku, ## Odkaz)",
+        "youtube": "název videa a YouTube popis (shrnutí cesty, statistiky, výzva k odběru a odkaz na mapu)",
+    }
+    prompt = (
+        f"Jsi Njoror, editor obsahu cestovatelského a námořního portálu denik.namornici.online.\n"
+        f"Vytvoř {channel_instructions.get(ch, channel_instructions['facebook'])} v jazyce {language}.\n"
+        f"Odpověz POUZE validním JSON objektem s klíči: \"title\" (string), \"body\" (string), \"hashtags\" (pole stringů začínajících #).\n\n"
+        f"Data cesty:\n"
+        f"- Název: {voyage_title}\n"
+        f"- Plavidlo / expedice: {vessel_name}\n"
+        f"- Trasa: {route_str}\n"
+        f"- Statistiky: {stats_line}\n"
+        f"- Veřejný odkaz: {public_url}\n"
+        f"- Výběr zápisů:\n{highlights[:1200] or '(bez podrobných poznámek)'}\n"
+    )
+    if is_ai_configured():
+        try:
+            raw = await call_llm(prompt, tier="complex")
+            parsed = _parse_social_json_or_fallback(raw, fb_title, fb_tags)
+            return {
+                "title": parsed["title"],
+                "body": parsed["body"],
+                "hashtags": parsed["hashtags"],
+                "ai_powered": True,
+            }
+        except Exception as exc:
+            logger.warning("Social draft LLM failed (channel=%s): %s", ch, exc)
+
+    return {
+        "title": fb_title[:255],
+        "body": fb_body,
+        "hashtags": fb_tags,
+        "ai_powered": False,
+    }
+
+
+async def render_recap_video_via_bridge(payload: dict) -> dict:
+    """Render an MP4 recap video from JPEG slides via the host agy bridge."""
+    if not is_agy_configured():
+        raise RuntimeError("agy bridge is not configured")
+    async with _agy_async_client(timeout=120.0) as client:
+        res = await client.post("/v1/render-recap", json=payload)
+    if res.status_code == 400:
+        detail = (
+            (res.json() or {}).get("error")
+            if res.headers.get("content-type", "").startswith("application/json")
+            else "Invalid video recap payload"
+        )
+        raise ValueError(detail or "Invalid video recap payload")
+    if res.status_code != 200:
+        raise RuntimeError(f"Video recap renderer returned HTTP {res.status_code}")
+    data = res.json()
+    if not isinstance(data, dict):
+        raise RuntimeError("Video recap renderer returned invalid payload")
+    return data

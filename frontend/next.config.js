@@ -5,10 +5,20 @@ const nextConfig = {
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || '',
   experimental: { cpus: 1 },
   async rewrites() {
-    return [{
-      source: '/api/:path*',
-      destination: `${process.env.LOGBOOK_API_ORIGIN || 'http://127.0.0.1:8000'}/api/:path*`,
-    }];
+    return [
+      {
+        source: '/@:handle',
+        destination: '/u/:handle',
+      },
+      {
+        source: '/@:handle/:slug',
+        destination: '/u/:handle/:slug',
+      },
+      {
+        source: '/api/:path*',
+        destination: `${process.env.LOGBOOK_API_ORIGIN || 'http://127.0.0.1:8000'}/api/:path*`,
+      },
+    ];
   },
 };
 module.exports = nextConfig;

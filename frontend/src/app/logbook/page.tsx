@@ -5,7 +5,7 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
 import { useSearchParams } from 'next/navigation';
-import { vesselsApi, logbooksApi, entriesApi, exportApi, aiApi, VesselAutomationState } from '@/lib/api';
+import { authApi, vesselsApi, logbooksApi, entriesApi, exportApi, aiApi, VesselAutomationState } from '@/lib/api';
 import { formatCoords } from '@/lib/units';
 import Navbar from '@/components/Navbar';
 
@@ -20,6 +20,10 @@ interface Logbook {
   title: string;
   vessel_id: string;
   status: string;
+  slug?: string | null;
+  visibility?: 'public' | 'unlisted' | 'private' | string;
+  voyage_type?: 'sailing' | 'travel' | string;
+  is_public?: boolean;
 }
 
 interface LogbookEntry {
@@ -62,7 +66,10 @@ function LogbookContent() {
   const [logbookTitle, setLogbookTitle] = useState('');
   const [voyageFrom, setVoyageFrom] = useState('');
   const [voyageTo, setVoyageTo] = useState('');
-  const [isPublic, setIsPublic] = useState(true);
+  const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
+  const [voyageType, setVoyageType] = useState<'sailing' | 'travel'>('sailing');
+  const [userHandle, setUserHandle] = useState<string | null>(null);
+  const [visibilitySaving, setVisibilitySaving] = useState(false);
   const [logbookLoading, setLogbookLoading] = useState(false);
   const [shareModalUrl, setShareModalUrl] = useState<string | null>(null);
   const [copiedToClipboard, setCopiedToClipboard] = useState(false);
@@ -96,7 +103,13 @@ function LogbookContent() {
     async function loadInitialData() {
       try {
         setLoading(true);
-        const vesselsList = await vesselsApi.list(token!);
+        const [vesselsList, me] = await Promise.all([
+          vesselsApi.list(token!),
+          authApi.getMe(token!).catch(() => null),
+        ]);
+        if (me?.handle) {
+          setUserHandle(String(me.handle).replace(/^@+/, '').trim() || null);
+        }
         setVessels(vesselsList);
         
         const savedVesselId = localStorage.getItem('selectedVesselId');
@@ -291,7 +304,9 @@ function LogbookContent() {
         voyage_from: voyageFrom || undefined,
         voyage_to: voyageTo || undefined,
         started_at: new Date().toISOString(),
-        is_public: isPublic,
+        is_public: visibility === 'public',
+        visibility,
+        voyage_type: voyageType,
       }, token);
 
       setLogbooks((prev) => [...prev, newLogbook]);
@@ -301,7 +316,8 @@ function LogbookContent() {
       setLogbookTitle('');
       setVoyageFrom('');
       setVoyageTo('');
-      setIsPublic(true);
+      setVisibility('public');
+      setVoyageType('sailing');
       setShowLogbookForm(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Chyba při vytváření deníku';
@@ -424,7 +440,31 @@ function LogbookContent() {
 
   const getPublicShareUrl = (logbookId: string) => {
     if (typeof window === 'undefined') return '';
+    const lb = logbooks.find((l) => l.id === logbookId);
+    if (userHandle && lb?.slug) {
+      return `${window.location.origin}${appPath(`/@${userHandle}/${lb.slug}`)}`;
+    }
     return `${window.location.origin}${appPath(`/public/logbook/${logbookId}`)}`;
+  };
+
+  const handleUpdateVisibility = async (nextVisibility: 'public' | 'unlisted' | 'private') => {
+    if (!token || !selectedLogbookId) return;
+    setVisibilitySaving(true);
+    setError('');
+    try {
+      const updated = await logbooksApi.update(
+        selectedLogbookId,
+        { visibility: nextVisibility },
+        token,
+      );
+      setLogbooks((prev) =>
+        prev.map((l) => (l.id === selectedLogbookId ? { ...l, ...updated, visibility: nextVisibility } : l)),
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Změna viditelnosti deníku selhala.');
+    } finally {
+      setVisibilitySaving(false);
+    }
   };
 
   const handleShareLogbook = () => {
@@ -664,16 +704,30 @@ function LogbookContent() {
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={isPublic}
-                        onChange={(e) => setIsPublic(e.target.checked)}
-                        className="w-4 h-4 rounded bg-slate-700 border-slate-600 text-blue-600 focus:ring-blue-500/40"
-                      />
-                      <span className="text-xs text-slate-300">Zveřejnit deník (povolit sledování bez přihlášení)</span>
-                    </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-400 mb-1">Viditelnost</label>
+                      <select
+                        value={visibility}
+                        onChange={(e) => setVisibility(e.target.value as 'public' | 'unlisted' | 'private')}
+                        className="w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="public">🌍 Veřejný</option>
+                        <option value="unlisted">🔗 S odkazem</option>
+                        <option value="private">🔒 Soukromý</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-400 mb-1">Typ cesty</label>
+                      <select
+                        value={voyageType}
+                        onChange={(e) => setVoyageType(e.target.value as 'sailing' | 'travel')}
+                        className="w-full px-3 py-2 bg-slate-700 border border-slate-600 rounded-lg text-slate-100 text-sm focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="sailing">⛵ Plavba</option>
+                        <option value="travel">🧭 Cestování</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
                 </>
@@ -747,6 +801,28 @@ function LogbookContent() {
                     ) : (
                       <span className="px-2 py-0.5 bg-slate-700 text-slate-400 rounded text-xs font-semibold">
                         Uzavřený
+                      </span>
+                    )}
+                    {selectedLogbook && (
+                      <select
+                        value={selectedLogbook.visibility || (selectedLogbook.is_public === false ? 'private' : 'public')}
+                        onChange={(e) => void handleUpdateVisibility(e.target.value as 'public' | 'unlisted' | 'private')}
+                        disabled={visibilitySaving}
+                        aria-label="Viditelnost deníku"
+                        className="px-2 py-0.5 bg-slate-900 border border-slate-600 rounded text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-50"
+                      >
+                        <option value="public">🌍 Veřejný</option>
+                        <option value="unlisted">🔗 S odkazem</option>
+                        <option value="private">🔒 Soukromý</option>
+                      </select>
+                    )}
+                    {selectedLogbook?.voyage_type === 'travel' ? (
+                      <span className="px-2 py-0.5 bg-orange-950/50 border border-orange-700/40 text-orange-200 rounded text-xs font-medium">
+                        🧭 Cestování
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 bg-cyan-950/50 border border-cyan-700/40 text-cyan-200 rounded text-xs font-medium">
+                        ⛵ Plavba
                       </span>
                     )}
                   </h2>
@@ -842,6 +918,13 @@ function LogbookContent() {
                     className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 rounded-lg text-xs font-semibold transition"
                   >
                     📸 Fotogalerie
+                  </Link>
+                  <Link
+                    href={`/studio?logbook=${selectedLogbookId}`}
+                    className="px-3 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 rounded-lg text-xs font-semibold transition flex items-center gap-1.5"
+                    title="Otevřít Njořðr AI Content Studio a generátor MP4 videa"
+                  >
+                    <span>📣 AI Studio &amp; Video</span>
                   </Link>
                   <button
                     onClick={handleShareLogbook}

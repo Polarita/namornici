@@ -33,6 +33,7 @@ export default function HelpPage() {
                 <Link href="/logbook" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-3 py-2 rounded-md hover:bg-white/[0.04] transition">Deník</Link>
                 <Link href="/map" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-3 py-2 rounded-md hover:bg-white/[0.04] transition">Mapa</Link>
                 <Link href="/routes" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-3 py-2 rounded-md hover:bg-white/[0.04] transition">Plánovač tras</Link>
+                <Link href="/studio" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-3 py-2 rounded-md hover:bg-white/[0.04] transition">AI Studio</Link>
                 <Link href="/settings" className="text-xs font-medium text-[#8a8f98] hover:text-[#f7f8f8] px-3 py-2 rounded-md hover:bg-white/[0.04] transition">Nastavení</Link>
               </>
             )}
@@ -194,7 +195,32 @@ export default function HelpPage() {
             </div>
           </section>
 
-          {/* Section 7: Cold-Offline PWA */}
+          {/* Section 7: Public Creator Portal */}
+          <section className="space-y-4">
+            <h3 className="text-xl font-medium text-white">🌍 Veřejný portál tvůrců (<code className="font-mono-custom text-sm text-[#7170ff]">/@handle</code>, RSS &amp; profily)</h3>
+            <div className="bg-[#0f1011] border border-white/[0.05] rounded-lg p-5 space-y-3">
+              <ul className="list-disc list-inside text-xs text-[#8a8f98] space-y-2">
+                <li><strong>Vlastní adresa profilu a cest:</strong> nastavte si svůj <code className="font-mono-custom text-[#7170ff]">@handle</code> v <Link href="/settings" className="text-[#7170ff] hover:underline">Nastavení</Link> a získejte přehlednou stránku <code className="font-mono-custom text-[#7170ff]">/@handle</code> i pěkné odkazy na jednotlivé plavby <code className="font-mono-custom text-[#7170ff]">/@handle/slug</code>.</li>
+                <li><strong>3 úrovně viditelnosti:</strong> každá plavba může být <code className="font-mono-custom text-emerald-300">public</code> (na portálu a v RSS), <code className="font-mono-custom text-amber-300">unlisted</code> (jen s přímým odkazem) nebo <code className="font-mono-custom text-slate-300">private</code> (pouze pro vás a posádku).</li>
+                <li><strong>Režim Námořník vs. Cestovatel &amp; vlastní logo/avatar:</strong> vyberte si zaměření profilu, nahrajte vlastní kapitánské logo/avatar (PNG/JPG/WEBP do 5 MB) a sdílejte odkazy na YouTube, Facebook, Instagram i web.</li>
+                <li><strong>RSS 2.0 feed &amp; OpenGraph náhledy:</strong> každý veřejný profil automaticky nabízí RSS feed (<code className="font-mono-custom text-[#7170ff]">/api/v1/portal/u/handle/rss.xml</code> bez e-mailu a webhooků) a serverově generované OpenGraph náhledy pro Facebook/Messenger/WhatsApp.</li>
+              </ul>
+            </div>
+          </section>
+
+          {/* Section 8: Njoror AI Content Studio */}
+          <section className="space-y-4">
+            <h3 className="text-xl font-medium text-white">📣 Njořðr AI Content Studio (<Link href="/studio" className="text-[#7170ff] hover:underline">/studio</Link>) &amp; MP4 Recap</h3>
+            <div className="bg-[#0f1011] border border-white/[0.05] rounded-lg p-5 space-y-3">
+              <ul className="list-disc list-inside text-xs text-[#8a8f98] space-y-2">
+                <li><strong>Návrhy pro sítě a web:</strong> automatické generování textů, titulků a hashtagů pro <strong>Facebook</strong>, <strong>Instagram</strong>, <strong>Článek</strong> i <strong>YouTube scénář</strong> z reálných zápisů a dat plavby (včetně offline deterministického fallbacku).</li>
+                <li><strong>SSRF-chráněný Webhook export:</strong> hotový příspěvek lze jedním kliknutím odeslat na vlastní HTTPS webhook (Make, n8n, Discord); interní a privátní adresy (vč. Tailscale) jsou blokovány.</li>
+                <li><strong>Lokální generátor MP4 Recap videa:</strong> vytvoření souhrnného MP4 videa z fotografií plavby přímo na serveru přes lokální <code className="font-mono-custom text-[#7170ff]">ffmpeg</code> ve formátu <strong>16:9</strong> (YouTube/web) nebo <strong>9:16</strong> (Reels/Shorts).</li>
+              </ul>
+            </div>
+          </section>
+
+          {/* Section 9: Cold-Offline PWA */}
           <section className="space-y-4">
             <h3 className="text-xl font-medium text-white">📶 Cold-Offline PWA režim</h3>
             <div className="bg-[#0f1011] border border-white/[0.05] rounded-lg p-5 space-y-3">

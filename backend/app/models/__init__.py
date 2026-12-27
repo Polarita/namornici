@@ -51,6 +51,11 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     mfa_enabled = Column(Boolean, default=False)
     mfa_secret = Column(String(255))
+    handle = Column(String(40), unique=True, nullable=True, index=True)
+    bio = Column(Text, nullable=True)
+    home_port = Column(String(120), nullable=True)
+    traveler_mode = Column(String(20), default="sailor")
+    social_links = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -118,6 +123,10 @@ class Logbook(Base):
     closed_at = Column(DateTime)
     signed_hash = Column(String(255))
     is_public = Column(Boolean, default=True, server_default="1")
+    slug = Column(String(100), nullable=True, index=True)
+    visibility = Column(String(20), nullable=True)
+    voyage_type = Column(String(20), default="sailing")
+    youtube_video_urls = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     vessel = relationship("Vessel", back_populates="logbooks")
@@ -492,3 +501,26 @@ class RouteWaypoint(Base):
     notes = Column(Text, nullable=True)
 
     route = relationship("PlannedRoute", back_populates="waypoints")
+
+
+class SocialDraft(Base):
+    __tablename__ = "social_drafts"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    logbook_id = Column(String(36), ForeignKey("logbooks.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    channel = Column(String(24), nullable=False)
+    title = Column(String(255), nullable=True)
+    body = Column(Text, nullable=True)
+    hashtags = Column(JSON, nullable=True)
+    status = Column(String(20), default="draft")
+    media_ids = Column(JSON, nullable=True)
+    video_filename = Column(String(255), nullable=True)
+    video_aspect = Column(String(16), nullable=True)
+    ai_powered = Column(Boolean, default=False)
+    webhook_sent_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    logbook = relationship("Logbook")
+    user = relationship("User")

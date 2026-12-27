@@ -1,7 +1,7 @@
 """Pydantic schemas for API request/response validation."""
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from uuid import UUID
 
@@ -55,7 +55,22 @@ class UserResponse(BaseModel):
     role: str
     preferred_language: str
     is_active: bool
+    handle: Optional[str] = None
+    bio: Optional[str] = None
+    home_port: Optional[str] = None
+    traveler_mode: Optional[str] = "sailor"
+    social_links: Optional[Dict[str, Any]] = None
+    avatar_url: Optional[str] = None
     created_at: datetime
+
+
+class UserProfileUpdate(BaseModel):
+    full_name: Optional[str] = Field(None, max_length=255)
+    handle: Optional[str] = Field(None, max_length=40)
+    bio: Optional[str] = Field(None, max_length=600)
+    home_port: Optional[str] = Field(None, max_length=120)
+    traveler_mode: Optional[str] = None
+    social_links: Optional[Dict[str, Any]] = None
 
 
 class TokenResponse(BaseModel):
@@ -123,6 +138,21 @@ class LogbookCreate(BaseModel):
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     is_public: Optional[bool] = True
+    slug: Optional[str] = Field(None, max_length=100)
+    visibility: Optional[str] = None
+    voyage_type: Optional[str] = None
+    youtube_video_urls: Optional[List[str]] = None
+
+
+class LogbookUpdate(BaseModel):
+    title: Optional[str] = Field(None, max_length=255)
+    voyage_from: Optional[str] = None
+    voyage_to: Optional[str] = None
+    slug: Optional[str] = Field(None, max_length=100)
+    visibility: Optional[str] = None
+    is_public: Optional[bool] = None
+    voyage_type: Optional[str] = None
+    youtube_video_urls: Optional[List[str]] = None
 
 
 class LogbookResponse(BaseModel):
@@ -136,6 +166,10 @@ class LogbookResponse(BaseModel):
     voyage_to: Optional[str] = None
     status: str
     is_public: bool
+    slug: Optional[str] = None
+    visibility: Optional[str] = "public"
+    voyage_type: Optional[str] = "sailing"
+    youtube_video_urls: Optional[List[str]] = None
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
@@ -761,3 +795,44 @@ class BestDepartureRequest(BaseModel):
     max_wind_kn: float = Field(default=35.0, ge=10.0, le=60.0)
     max_waves_m: float = Field(default=3.5, ge=0.5, le=10.0)
     offsets_hours: List[float] = Field(default_factory=lambda: [0, 3, 6, 12, 24], max_length=6)
+
+
+# ── Content Studio & Social Drafts ───────────────────
+
+class SocialDraftGenerateRequest(BaseModel):
+    channel: Literal["facebook", "instagram", "article", "youtube"]
+    language: str = Field(default="cs", max_length=10)
+
+
+class SocialDraftUpdate(BaseModel):
+    title: Optional[str] = Field(None, max_length=255)
+    body: Optional[str] = None
+    hashtags: Optional[List[str]] = None
+    status: Optional[str] = Field(None, max_length=20)
+
+
+class SocialDraftResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    logbook_id: UUID
+    user_id: UUID
+    channel: str
+    title: Optional[str] = None
+    body: Optional[str] = None
+    hashtags: Optional[List[str]] = None
+    status: str
+    media_ids: Optional[List[str]] = None
+    video_filename: Optional[str] = None
+    video_aspect: Optional[str] = None
+    video_url: Optional[str] = None
+    ai_powered: bool = False
+    webhook_sent_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class VideoRecapRequest(BaseModel):
+    aspect: str = Field(default="16:9", max_length=16)
+    slide_duration_s: float = Field(default=3.0, ge=1.0, le=10.0)
+    media_ids: Optional[List[str]] = None

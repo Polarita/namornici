@@ -3,18 +3,34 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { authApi } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { clearOfflineCache } from '@/lib/offline-idb';
 
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { lang, changeLanguage, t } = useTranslation();
+  const { lang, changeLanguage } = useTranslation();
   const [token, setToken] = useState<string | null>(null);
+  const [userHandle, setUserHandle] = useState<string | null>(null);
 
   useEffect(() => {
-    setToken(localStorage.getItem('token'));
-  }, []);
+    const storedToken = localStorage.getItem('token');
+    setToken(storedToken);
+    if (storedToken) {
+      authApi
+        .getMe(storedToken)
+        .then((me) => {
+          const clean = me?.handle ? String(me.handle).replace(/^@+/, '').trim() : '';
+          setUserHandle(clean || null);
+        })
+        .catch(() => {
+          setUserHandle(null);
+        });
+    } else {
+      setUserHandle(null);
+    }
+  }, [pathname]);
 
   const handleLogout = () => {
     localStorage.removeItem('token');
@@ -23,6 +39,7 @@ export default function Navbar() {
     localStorage.removeItem('selectedLogbookId');
     void clearOfflineCache();
     setToken(null);
+    setUserHandle(null);
     router.push('/login');
   };
 
@@ -35,6 +52,7 @@ export default function Navbar() {
     { label: 'Lodní Pokladna', href: '/cashbox', icon: '💰' },
     { label: 'Plánovač tras', href: '/routes', icon: '🧭' },
     { label: 'Mapa & AIS', href: '/map', icon: '🗺️' },
+    { label: 'AI Studio', href: '/studio', icon: '📣' },
   ];
 
   return (
@@ -56,7 +74,7 @@ export default function Navbar() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${
+                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-sm font-medium transition-all whitespace-nowrap ${
                       active
                         ? 'bg-blue-600/30 text-blue-400 border border-blue-500/30 shadow-sm'
                         : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
@@ -103,6 +121,18 @@ export default function Navbar() {
 
           {token ? (
             <div className="flex items-center space-x-2">
+              {userHandle && (
+                <Link
+                  href={`/@${userHandle}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-cyan-950/60 border border-cyan-700/50 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-900/70 hover:text-cyan-100 transition whitespace-nowrap"
+                  title="Veřejný profil"
+                >
+                  <span>⚓</span>
+                  <span>@{userHandle}</span>
+                </Link>
+              )}
               <Link
                 href="/settings"
                 className="text-slate-300 hover:text-white text-sm font-medium px-2 py-1 rounded hover:bg-slate-800"
