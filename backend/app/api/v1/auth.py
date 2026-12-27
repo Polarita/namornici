@@ -8,7 +8,7 @@ import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -101,6 +101,18 @@ def create_refresh_token(data: dict) -> str:
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
+def _find_user_by_identifier(db: Session, identifier: str):
+    ident = (identifier or "").strip()
+    if not ident:
+        return None
+    ident_lower = ident.lower()
+    return (
+        db.query(User)
+        .filter(or_(func.lower(User.username) == ident_lower, func.lower(User.email) == ident_lower))
+        .first()
+    )
+
+
 def _issue_tokens(user: User) -> TokenResponse:
     token_data = {"sub": user.id, "username": user.username, "role": user.role}
     return TokenResponse(
@@ -146,14 +158,16 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Veřejná registrace je vypnuta. Kontaktujte správce lodi.",
         )
-    if db.query(User).filter(User.username == user_data.username).first():
+    clean_username = user_data.username.strip()
+    clean_email = user_data.email.strip()
+    if db.query(User).filter(func.lower(User.username) == clean_username.lower()).first():
         raise HTTPException(status_code=400, detail="Username already registered")
-    if db.query(User).filter(User.email == user_data.email).first():
+    if db.query(User).filter(func.lower(User.email) == clean_email.lower()).first():
         raise HTTPException(status_code=400, detail="Email already registered")
 
     user = User(
-        username=user_data.username,
-        email=user_data.email,
+        username=clean_username,
+        email=clean_email,
         password_hash=get_password_hash(user_data.password),
         full_name=user_data.full_name,
         phone=user_data.phone,
@@ -172,7 +186,7 @@ def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.username == form_data.username).first()
+    user = _find_user_by_identifier(db, form_data.username)
     if not user or not verify_password(form_data.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect username or password")
     if not user.is_active:
@@ -188,7 +202,7 @@ def login_json(
     credentials: UserLogin,
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.username == credentials.username).first()
+    user = _find_user_by_identifier(db, credentials.username)
     if user is None or not verify_password(credentials.password, str(user.password_hash or "")):
         raise HTTPException(status_code=401, detail="Incorrect username or password")
     if not user.is_active:

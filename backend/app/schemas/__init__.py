@@ -1,6 +1,6 @@
 """Pydantic schemas for API request/response validation."""
 import re
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
@@ -28,8 +28,17 @@ class UserCreate(BaseModel):
 
 
 class UserLogin(BaseModel):
-    username: str = Field(..., min_length=1)
+    username: Optional[str] = None
+    email: Optional[str] = None
     password: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _ensure_identifier(self):
+        ident = (self.username or self.email or "").strip()
+        if not ident:
+            raise ValueError("Username or email is required")
+        self.username = ident
+        return self
 
 
 class RefreshTokenRequest(BaseModel):
