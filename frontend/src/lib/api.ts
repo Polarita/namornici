@@ -584,7 +584,77 @@ export interface VesselTrackerConfig {
   owntracks_url: string;
   osmand_url: string;
   signalk_url?: string;
+  ais_url?: string;
 }
+
+export interface AisLiveVessel {
+  id: string;
+  source: string;
+  mmsi: string;
+  name?: string | null;
+  call_sign?: string | null;
+  ship_type?: string | null;
+  flag?: string | null;
+  length_m?: number | null;
+  beam_m?: number | null;
+  destination?: string | null;
+  latitude: number;
+  longitude: number;
+  speed?: number | null;
+  course?: number | null;
+  heading?: number | null;
+  distance_nm?: number | null;
+  cpa?: number | null;
+  tcpa?: number | null;
+  is_danger: boolean;
+  timestamp?: string | null;
+  vessel_id?: string | null;
+  public_url?: string | null;
+  skipper_handle?: string | null;
+}
+
+export interface AisLiveFeed {
+  vessel_id: string;
+  own_position?: {
+    latitude: number;
+    longitude: number;
+    speed?: number | null;
+    course?: number | null;
+    timestamp?: string | null;
+  } | null;
+  ais_targets: AisLiveVessel[];
+  fleet_targets: AisLiveVessel[];
+  external_targets: AisLiveVessel[];
+  danger_count: number;
+  external_provider: string;
+  external_enabled: boolean;
+  attribution: string[];
+  updated_at: string;
+}
+
+export const aisApi = {
+  getLive: (
+    vesselId: string,
+    token: string,
+    params?: { min_lat?: number; min_lon?: number; max_lat?: number; max_lon?: number; include_external?: boolean; max_age_minutes?: number },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.min_lat !== undefined) qs.set("min_lat", params.min_lat.toFixed(4));
+    if (params?.min_lon !== undefined) qs.set("min_lon", params.min_lon.toFixed(4));
+    if (params?.max_lat !== undefined) qs.set("max_lat", params.max_lat.toFixed(4));
+    if (params?.max_lon !== undefined) qs.set("max_lon", params.max_lon.toFixed(4));
+    if (params?.include_external !== undefined) qs.set("include_external", String(params.include_external));
+    if (params?.max_age_minutes !== undefined) qs.set("max_age_minutes", String(params.max_age_minutes));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<AisLiveFeed>(`/ais/live/${vesselId}${suffix}`, { token });
+  },
+  reportTarget: (
+    data: { logbook_id: string; mmsi: string; name?: string; call_sign?: string; ship_type?: string; latitude: number; longitude: number; speed?: number; course?: number; heading?: number },
+    token: string,
+  ) => apiFetch(`/ais/targets`, { method: "POST", body: data, token }),
+  deleteTarget: (targetId: string, token: string) =>
+    apiFetch(`/ais/targets/${targetId}`, { method: "DELETE", token }),
+};
 
 export interface TrackingStreamPoint {
   id: number;
@@ -665,6 +735,7 @@ export const trackingApi = {
     vesselId: string,
     handlers: {
       onPoint: (point: TrackingStreamPoint) => void;
+      onAisTarget?: (target: AisLiveVessel) => void;
       onStateChange?: (state: StreamConnectionState) => void;
     },
     token?: string,
@@ -702,6 +773,15 @@ export const trackingApi = {
           const parsed = JSON.parse(dataStr) as TrackingStreamPoint;
           if (typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number') {
             handlers.onPoint(parsed);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      } else if (eventName === 'ais_target' && handlers.onAisTarget) {
+        try {
+          const parsed = JSON.parse(dataStr) as AisLiveVessel;
+          if (typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number') {
+            handlers.onAisTarget(parsed);
           }
         } catch {
           // Ignore malformed frame

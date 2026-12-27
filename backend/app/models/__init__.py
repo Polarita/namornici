@@ -298,7 +298,9 @@ class AisTarget(Base):
     __tablename__ = "ais_targets"
 
     id = Column(String(36), primary_key=True, default=gen_uuid)
+    vessel_id = Column(String(36), ForeignKey("vessels.id"), index=True)
     logbook_id = Column(String(36), ForeignKey("logbooks.id"))
+    source = Column(String(32), default="ais")
     mmsi = Column(String(20), nullable=False)
     name = Column(String(100))
     call_sign = Column(String(20))

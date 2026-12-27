@@ -477,7 +477,9 @@ class AisTargetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    logbook_id: UUID
+    vessel_id: Optional[UUID] = None
+    logbook_id: Optional[UUID] = None
+    source: Optional[str] = "ais"
     mmsi: str
     name: Optional[str] = None
     call_sign: Optional[str] = None
@@ -491,6 +493,53 @@ class AisTargetResponse(BaseModel):
     tcpa: Optional[float] = None
     is_danger: bool
     timestamp: datetime
+
+
+class AisOwnPosition(BaseModel):
+    latitude: float
+    longitude: float
+    speed: Optional[float] = None
+    course: Optional[float] = None
+    timestamp: Optional[datetime] = None
+
+
+class AisLiveVesselResponse(BaseModel):
+    id: str
+    source: str
+    mmsi: str
+    name: Optional[str] = None
+    call_sign: Optional[str] = None
+    ship_type: Optional[str] = None
+    flag: Optional[str] = None
+    length_m: Optional[float] = None
+    beam_m: Optional[float] = None
+    destination: Optional[str] = None
+    latitude: float
+    longitude: float
+    speed: Optional[float] = None
+    course: Optional[float] = None
+    heading: Optional[float] = None
+    distance_nm: Optional[float] = None
+    cpa: Optional[float] = None
+    tcpa: Optional[float] = None
+    is_danger: bool = False
+    timestamp: Optional[datetime] = None
+    vessel_id: Optional[str] = None
+    public_url: Optional[str] = None
+    skipper_handle: Optional[str] = None
+
+
+class AisLiveFeedResponse(BaseModel):
+    vessel_id: str
+    own_position: Optional[AisOwnPosition] = None
+    ais_targets: List[AisLiveVesselResponse]
+    fleet_targets: List[AisLiveVesselResponse]
+    external_targets: List[AisLiveVesselResponse]
+    danger_count: int
+    external_provider: str
+    external_enabled: bool
+    attribution: List[str]
+    updated_at: datetime
 
 
 # ── Geofence Zones ────────────────────────────────────
@@ -600,6 +649,7 @@ class VesselTrackerConfigResponse(BaseModel):
     owntracks_url: str
     osmand_url: str
     signalk_url: str
+    ais_url: Optional[str] = None
 
 
 class TrackingTokenRotateResponse(BaseModel):

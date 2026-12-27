@@ -23,6 +23,14 @@ from app.schemas import (
     VesselTelemetryResponse,
 )
 from app.services.sse_hub import format_sse, tracking_hub
+from app.services.ais_service import (
+    get_active_or_latest_logbook_id,
+    get_own_vessel_position,
+    parse_ais_ingest_payload,
+    parse_signalk_ais_delta,
+    serialize_ais_target,
+    upsert_ais_target,
+)
 from app.services.terrain_service import classify_point_terrain_fast
 from app.services.tracking_service import (
     authenticate_tracker,
@@ -65,6 +73,7 @@ def _build_config_response(tracker: VesselTracker) -> VesselTrackerConfigRespons
         owntracks_url=f"{base}/api/v1/tracking/ingest/owntracks",
         osmand_url=f"{base}/api/v1/tracking/ingest/osmand",
         signalk_url=f"{base}/api/v1/tracking/ingest/signalk",
+        ais_url=f"{base}/api/v1/tracking/ingest/ais",
     )
 
 
@@ -492,6 +501,28 @@ async def ingest_signalk(
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
+    # If Signal K delta describes another vessel (MMSI), route to AIS targets without touching own GPS
+    ais_data = parse_signalk_ais_delta(payload)
+    if ais_data is not None:
+        lb_id = get_active_or_latest_logbook_id(db, tracker.vessel_id)
+        target = upsert_ais_target(
+            db,
+            vessel_id=tracker.vessel_id,
+            logbook_id=lb_id,
+            target=ais_data,
+            source="signalk_ais",
+            publish_sse=False,
+        )
+        db.commit()
+        own_pos = get_own_vessel_position(db, tracker.vessel_id, max_age_seconds=1800)
+        tracking_hub.publish(tracker.vessel_id, "ais_target", serialize_ais_target(target, own_pos))
+        return {
+            "status": "ok",
+            "ais_ingested": 1,
+            "mmsi": target.mmsi,
+            "is_danger": bool(target.is_danger),
+        }
+
     try:
         parsed = parse_signalk_delta(payload)
     except ValueError as exc:
@@ -543,6 +574,56 @@ async def ingest_signalk(
         "point_created": point_created,
         "point_id": point.id if point is not None else None,
         "telemetry_updated": snap is not None,
+    }
+
+
+@router.post("/ingest/ais")
+async def ingest_ais(
+    request: Request,
+    token: Optional[str] = None,
+    id: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """Ingest onboard AIS targets (generic JSON list or AIS-catcher HTTP JSON)."""
+    raw_token = _extract_tracking_token(request, query_token=token, query_id=id)
+    tracker = authenticate_tracker(db, raw_token)
+    if tracker is None:
+        raise HTTPException(status_code=401, detail="Invalid or disabled tracking token")
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    targets = parse_ais_ingest_payload(payload)
+    if not targets:
+        raise HTTPException(status_code=400, detail="No valid AIS targets found in payload")
+
+    lb_id = get_active_or_latest_logbook_id(db, tracker.vessel_id)
+    saved = []
+    for item in targets[: int(settings.AIS_MAX_TARGETS)]:
+        t = upsert_ais_target(
+            db,
+            vessel_id=tracker.vessel_id,
+            logbook_id=lb_id,
+            target=item,
+            source="ais_ingest",
+            publish_sse=False,
+        )
+        saved.append(t)
+    db.commit()
+
+    own_pos = get_own_vessel_position(db, tracker.vessel_id, max_age_seconds=1800)
+    danger_count = 0
+    for t in saved:
+        if t.is_danger:
+            danger_count += 1
+        tracking_hub.publish(tracker.vessel_id, "ais_target", serialize_ais_target(t, own_pos))
+
+    return {
+        "status": "ok",
+        "ingested": len(saved),
+        "danger_count": danger_count,
     }
 
 

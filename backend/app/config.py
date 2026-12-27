@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     WEATHER_ROUTER_API_KEY: Optional[str] = None
     IOT_GATEWAY_KEY_FILE: Optional[str] = None
     IOT_GATEWAY_KEY: Optional[str] = None
+    AIS_PROVIDER: str = "openwaters"
+    AIS_API_KEY_FILE: Optional[str] = None
+    AIS_API_KEY: Optional[str] = None
+    AIS_CACHE_TTL_SECONDS: int = 60
+    AIS_DEFAULT_RADIUS_NM: float = 25.0
+    AIS_MAX_TARGETS: int = 120
     ENABLE_SPARROW: bool = False
     ENABLE_TELEGRAM: bool = False
     ENABLE_GARMIN_POLLER: bool = True
@@ -62,7 +68,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def load_runtime_secrets(self):
-        for field in ("SECRET_KEY", "GOOGLE_API_KEY", "REGISTRATION_INVITE_CODE", "SEAROUTER_API_KEY", "WEATHER_ROUTER_API_KEY", "IOT_GATEWAY_KEY"):
+        for field in ("SECRET_KEY", "GOOGLE_API_KEY", "REGISTRATION_INVITE_CODE", "SEAROUTER_API_KEY", "WEATHER_ROUTER_API_KEY", "IOT_GATEWAY_KEY", "AIS_API_KEY"):
             path = getattr(self, field + "_FILE")
             if path:
                 value = Path(path).read_text(encoding="utf-8").strip()

@@ -398,6 +398,26 @@ export default function TrackingOnboardingGuide({
               </pre>
             </div>
           )}
+          {trackerConfig.ais_url && (
+            <div className="bg-slate-950/70 border border-teal-800/50 rounded-lg p-2.5 space-y-1.5">
+              <div className="font-semibold text-teal-300 text-[11px]">📡 Palubní AIS (Signal K &amp; AIS-catcher RTL-SDR)</div>
+              <p className="text-[10px] text-slate-400">
+                Cizí MMSI ze Signal K se automaticky ukládají do AIS radaru bez přepisování vaší polohy. Pro <strong>AIS-catcher</strong> nebo vlastní skript posílejte JSON na:
+              </p>
+              <div className="flex gap-1.5">
+                <code className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-teal-200 break-all">
+                  {trackerConfig.ais_url}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => onCopy(trackerConfig.ais_url!, 'AIS Ingest URL')}
+                  className="px-2 py-1 bg-slate-700 hover:bg-slate-600 text-white rounded text-[10px] font-semibold shrink-0"
+                >
+                  Kopírovat
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

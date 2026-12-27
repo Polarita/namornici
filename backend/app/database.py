@@ -57,6 +57,8 @@ def ensure_schema_columns(target_engine=None) -> None:
         ("logbooks", "visibility", "TEXT"),
         ("logbooks", "voyage_type", "TEXT"),
         ("logbooks", "youtube_video_urls", "TEXT"),
+        ("ais_targets", "vessel_id", "TEXT"),
+        ("ais_targets", "source", "TEXT"),
     )
     from app.services.slug_service import RESERVED_HANDLES, slugify_ascii
 

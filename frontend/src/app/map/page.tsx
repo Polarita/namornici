@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
-import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, routesApi, MediaItem, PlannedRoute, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
+import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, routesApi, aisApi, AisLiveFeed, AisLiveVessel, MediaItem, PlannedRoute, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
 import { attachOpenWatersFallback, getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { formatCoords } from '@/lib/units';
 import {
@@ -21,6 +21,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
 import TrackingOnboardingGuide from '@/components/TrackingOnboardingGuide';
 import HardwareTrackersPanel from '@/components/HardwareTrackersPanel';
+import AisRadarPanel from '@/components/AisRadarPanel';
 
 interface GpsPoint {
   id: number;
@@ -79,6 +80,11 @@ export default function MapPage() {
   const [showPlannedRoute, setShowPlannedRoute] = useState(true);
   const [showWindy, setShowWindy] = useState(false);
   const [showAshore, setShowAshore] = useState(true);
+  const [showAis, setShowAis] = useState(true);
+  const [showAisPanel, setShowAisPanel] = useState(false);
+  const [includeExternalAis, setIncludeExternalAis] = useState(true);
+  const [aisFeed, setAisFeed] = useState<AisLiveFeed | null>(null);
+  const [aisLoading, setAisLoading] = useState(false);
   const [mediaLightbox, setMediaLightbox] = useState<{ item: MediaItem; url: string } | null>(null);
 
   // Modal form states for manual entry
@@ -128,6 +134,13 @@ export default function MapPage() {
   const lastCamPanRef = useRef<number>(0);
 
   const markersRef = useRef<any[]>([]);
+  const aisMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const aisBoundsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aisFeedRef = useRef<AisLiveFeed | null>(null);
+  const showAisRef = useRef<boolean>(true);
+  const selectedVesselIdRef = useRef<string>('');
+  const includeExternalAisRef = useRef<boolean>(true);
+  const tokenRef = useRef<string | null>(null);
   const hasFittedBoundsRef = useRef<boolean>(false);
   const prevLayerRef = useRef<MapLayerId>('openwaters');
 
@@ -202,6 +215,51 @@ export default function MapPage() {
     }
   };
 
+  const fetchAisLive = async (vesselId: string, silent = false) => {
+    const activeToken = tokenRef.current || token;
+    if (!activeToken || !vesselId) return;
+    if (!silent) setAisLoading(true);
+    try {
+      const params: { min_lat?: number; min_lon?: number; max_lat?: number; max_lon?: number; include_external?: boolean } = {
+        include_external: includeExternalAisRef.current,
+      };
+      const map = mapRef.current;
+      if (map && map.getZoom() >= 6) {
+        const b = map.getBounds();
+        params.min_lat = Math.max(-89.9, b.getSouth());
+        params.min_lon = Math.max(-180, b.getWest());
+        params.max_lat = Math.min(89.9, b.getNorth());
+        params.max_lon = Math.min(180, b.getEast());
+      }
+      const data = await aisApi.getLive(vesselId, activeToken, params);
+      setAisFeed(data);
+    } catch {
+      // Keep previous feed on transient errors
+    } finally {
+      if (!silent) setAisLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    aisFeedRef.current = aisFeed;
+  }, [aisFeed]);
+
+  useEffect(() => {
+    showAisRef.current = showAis;
+  }, [showAis]);
+
+  useEffect(() => {
+    selectedVesselIdRef.current = selectedVesselId;
+  }, [selectedVesselId]);
+
+  useEffect(() => {
+    includeExternalAisRef.current = includeExternalAis;
+  }, [includeExternalAis]);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
   useEffect(() => {
     if (!selectedVesselId || !token) return;
     hasFittedBoundsRef.current = false;
@@ -221,6 +279,15 @@ export default function MapPage() {
             const next = [...prev, incoming];
             next.sort((a, b) => parseDateSafely(a.timestamp).getTime() - parseDateSafely(b.timestamp).getTime());
             return next;
+          });
+        },
+        onAisTarget: (incomingTarget) => {
+          setAisFeed((prev) => {
+            if (!prev) return prev;
+            const others = prev.ais_targets.filter((t) => t.mmsi !== incomingTarget.mmsi);
+            const nextAis = [incomingTarget, ...others];
+            const dangerCount = [...nextAis, ...prev.fleet_targets, ...prev.external_targets].filter((v) => v.is_danger).length;
+            return { ...prev, ais_targets: nextAis, danger_count: dangerCount };
           });
         },
       },
@@ -598,6 +665,16 @@ export default function MapPage() {
     map.on('load', () => {
       updateMapData(map, track);
     });
+    map.on('moveend', () => {
+      if (!showAisRef.current) return;
+      if (aisBoundsTimerRef.current) clearTimeout(aisBoundsTimerRef.current);
+      aisBoundsTimerRef.current = setTimeout(() => {
+        const curVid = selectedVesselIdRef.current;
+        if (curVid && tokenRef.current) {
+          void fetchAisLive(curVid, true);
+        }
+      }, 900);
+    });
 
     map.on('click', (e: any) => {
       const target = e.originalEvent?.target as HTMLElement | null;
@@ -615,6 +692,7 @@ export default function MapPage() {
     resizeObserver.observe(mapContainerRef.current);
     return () => {
       detachFallback();
+      if (aisBoundsTimerRef.current) clearTimeout(aisBoundsTimerRef.current);
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
@@ -805,6 +883,7 @@ export default function MapPage() {
     const handleStyleLoad = () => {
       if (mapRef.current) {
         updateMapData(mapRef.current, track);
+        drawAisVectors(mapRef.current, showAisRef.current ? aisFeedRef.current : null);
       }
     };
 
@@ -852,6 +931,142 @@ export default function MapPage() {
       paint: { 'line-color': '#22d3ee', 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.9 },
     });
   }, [plannedRoutes, showPlannedRoute, layer]);
+
+  // Poll live AIS & Polarita fleet feed when enabled
+  useEffect(() => {
+    if (!selectedVesselId || !token || !showAis) return;
+    void fetchAisLive(selectedVesselId);
+    const timer = setInterval(() => {
+      void fetchAisLive(selectedVesselId, true);
+    }, 45000);
+    return () => clearInterval(timer);
+  }, [selectedVesselId, token, showAis, includeExternalAis]);
+
+  const drawAisVectors = (map: maplibregl.Map, feed: AisLiveFeed | null) => {
+    if (!map || !map.isStyleLoaded()) return;
+    if (map.getLayer('ais-vectors-line')) map.removeLayer('ais-vectors-line');
+    if (map.getSource('ais-vectors')) map.removeSource('ais-vectors');
+    if (!feed) return;
+    const all = [...feed.ais_targets, ...feed.fleet_targets, ...feed.external_targets];
+    const features: any[] = [];
+    for (const v of all) {
+      if (typeof v.speed !== 'number' || v.speed <= 0.3 || typeof v.course !== 'number') continue;
+      const distNm = Math.min(3.0, v.speed / 6.0); // 10-minute prediction vector
+      const rad = (v.course * Math.PI) / 180;
+      const dLat = (distNm * Math.cos(rad)) / 60;
+      const cosLat = Math.max(0.15, Math.cos((v.latitude * Math.PI) / 180));
+      const dLon = (distNm * Math.sin(rad)) / (60 * cosLat);
+      const color = v.is_danger ? '#ef4444' : v.source === 'fleet' ? '#a855f7' : '#14b8a6';
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [[v.longitude, v.latitude], [v.longitude + dLon, v.latitude + dLat]] },
+        properties: { color, isDanger: v.is_danger },
+      });
+    }
+    if (features.length === 0) return;
+    map.addSource('ais-vectors', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+    map.addLayer({
+      id: 'ais-vectors-line',
+      type: 'line',
+      source: 'ais-vectors',
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.85, 'line-dasharray': [2, 2] },
+    });
+  };
+
+  // Render AIS & Fleet directional SVG markers + prediction vectors (independent of own markers)
+  useEffect(() => {
+    const map = mapRef.current;
+    aisMarkersRef.current.forEach((m) => m.remove());
+    aisMarkersRef.current = [];
+    if (!map) return;
+    if (!showAis || !aisFeed) {
+      if (map.isStyleLoaded()) drawAisVectors(map, null);
+      return;
+    }
+    if (map.isStyleLoaded()) {
+      drawAisVectors(map, aisFeed);
+    }
+    const allVessels = [...aisFeed.ais_targets, ...aisFeed.fleet_targets, ...aisFeed.external_targets];
+    for (const v of allVessels) {
+      const angle = typeof v.heading === 'number' ? v.heading : (typeof v.course === 'number' ? v.course : 0);
+      const fill = v.is_danger ? '#ef4444' : v.source === 'fleet' ? '#a855f7' : '#14b8a6';
+      const el = document.createElement('div');
+      el.className = v.is_danger
+        ? 'w-6 h-6 flex items-center justify-center cursor-pointer animate-pulse'
+        : 'w-6 h-6 flex items-center justify-center cursor-pointer hover:scale-125 transition-transform';
+      el.title = v.name || `MMSI ${v.mmsi}`;
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', '20');
+      svg.setAttribute('height', '20');
+      svg.style.transform = `rotate(${angle}deg)`;
+      svg.style.filter = 'drop-shadow(0 1px 3px rgba(0,0,0,0.85))';
+      const poly = document.createElementNS(svgNS, 'polygon');
+      poly.setAttribute('points', '12,2 19,20 12,16 5,20');
+      poly.setAttribute('fill', fill);
+      poly.setAttribute('stroke', '#ffffff');
+      poly.setAttribute('stroke-width', '1.6');
+      svg.appendChild(poly);
+      el.appendChild(svg);
+
+      // XSS-safe DOM popup (strictly createElement + textContent)
+      const popupEl = document.createElement('div');
+      popupEl.className = 'bg-slate-900 border border-slate-700 text-slate-100 p-3 rounded-lg text-xs max-w-xs space-y-1 shadow-2xl';
+      const titleEl = document.createElement('div');
+      titleEl.className = v.is_danger ? 'font-bold text-red-300' : v.source === 'fleet' ? 'font-bold text-purple-300' : 'font-bold text-teal-300';
+      titleEl.textContent = `${v.is_danger ? '⚠️ ' : v.source === 'fleet' ? '⛵ ' : '🚢 '}${v.name || `MMSI ${v.mmsi}`}${v.flag ? ` (${v.flag})` : ''}`;
+      popupEl.appendChild(titleEl);
+      const metaLines: string[] = [];
+      metaLines.push(`MMSI: ${v.mmsi}${v.call_sign ? ` · ${v.call_sign}` : ''}`);
+      if (v.ship_type) metaLines.push(`Typ: ${v.ship_type}`);
+      if (v.length_m || v.beam_m) metaLines.push(`Rozměry: ${v.length_m ?? '?'} × ${v.beam_m ?? '?'} m`);
+      metaLines.push(`SOG: ${typeof v.speed === 'number' ? `${v.speed.toFixed(1)} kn` : '--'} · COG: ${typeof v.course === 'number' ? `${v.course.toFixed(0)}°` : '--'}`);
+      if (typeof v.distance_nm === 'number') metaLines.push(`Vzdálenost: ${v.distance_nm.toFixed(2)} NM`);
+      if (typeof v.cpa === 'number' && typeof v.tcpa === 'number' && v.tcpa >= 0) {
+        metaLines.push(`CPA: ${v.cpa.toFixed(2)} NM · TCPA: ${v.tcpa.toFixed(0)} min`);
+      }
+      if (v.destination) metaLines.push(`Cíl: ${v.destination}`);
+      metaLines.push(`Zdroj: ${v.source === 'fleet' ? 'Polarita Flotila' : v.source === 'openwaters' ? 'Open Waters AIS' : v.source === 'aishub' ? 'AISHub' : 'Palubní AIS'}`);
+      metaLines.forEach((line) => {
+        const d = document.createElement('div');
+        d.className = 'text-[11px] text-slate-300 font-mono';
+        d.textContent = line;
+        popupEl.appendChild(d);
+      });
+      if (v.public_url && (v.public_url.startsWith('/@') || v.public_url.startsWith('/public/'))) {
+        const a = document.createElement('a');
+        a.href = v.public_url;
+        a.className = 'inline-block mt-1 text-[11px] text-purple-300 hover:text-purple-200 underline font-semibold';
+        a.textContent = 'Otevřít veřejný deník →';
+        popupEl.appendChild(a);
+      }
+
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([v.longitude, v.latitude])
+        .setPopup(new maplibregl.Popup({ offset: 12, closeButton: false }).setDOMContent(popupEl))
+        .addTo(map);
+      aisMarkersRef.current.push(marker);
+    }
+
+    return () => {
+      aisMarkersRef.current.forEach((m) => m.remove());
+      aisMarkersRef.current = [];
+    };
+  }, [aisFeed, showAis, layer]);
+
+  const handleFocusAisVessel = (v: AisLiveVessel) => {
+    setShowAis(true);
+    if (mapRef.current) {
+      mapRef.current.flyTo({ center: [v.longitude, v.latitude], zoom: Math.max(11, mapRef.current.getZoom()), essential: true });
+    }
+  };
+
+  const aisTotalCount = aisFeed
+    ? aisFeed.ais_targets.length + aisFeed.fleet_targets.length + aisFeed.external_targets.length
+    : 0;
 
   // Method to redraw segmented GPS track lines (sail / motor / stationary / ashore) and dots
   const updateMapData = (map: any, points: GpsPoint[]) => {
@@ -1225,6 +1440,33 @@ export default function MapPage() {
           + Plánovač tras
         </Link>
         <button
+          type="button"
+          onClick={() => setShowAis((v) => !v)}
+          className={`px-3 py-1.5 rounded text-xs font-semibold transition flex items-center gap-1.5 ${
+            showAis && (aisFeed?.danger_count || 0) > 0
+              ? 'bg-red-600 text-white animate-pulse'
+              : showAis
+              ? 'bg-teal-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+          title="Zobrazit/skrýt okolní lodě (AIS + Polarita Flotila)"
+        >
+          {showAis && (aisFeed?.danger_count || 0) > 0
+            ? `⚠️ CPA (${aisFeed?.danger_count})`
+            : `📡 AIS & Flotila (${aisTotalCount})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowAisPanel((v) => !v)}
+          className={`px-3 py-1.5 rounded text-xs font-semibold border transition ${
+            showAisPanel
+              ? 'bg-teal-950/70 text-teal-200 border-teal-500/50'
+              : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+          }`}
+        >
+          📋 Radar
+        </button>
+        <button
           onClick={() => setShowWindy(!showWindy)}
           className={`px-3 py-1.5 rounded text-xs font-semibold transition flex items-center gap-1.5 ${
             showWindy
@@ -1244,6 +1486,20 @@ export default function MapPage() {
         {/* Map Container Area */}
         <div className="relative w-full min-w-0 h-[55dvh] min-h-[360px] shrink-0 lg:shrink lg:flex-1 lg:h-full lg:min-h-0 bg-slate-950">
           <div ref={mapContainerRef} className="w-full h-full" />
+
+          {/* CPA/TCPA Collision Warning Banner */}
+          {showAis && (aisFeed?.danger_count || 0) > 0 && (
+            <div role="alert" className="absolute top-3 left-14 right-3 sm:right-auto z-20 bg-red-950/95 backdrop-blur border border-red-500 rounded-xl px-3.5 py-2 shadow-2xl flex items-center gap-3 text-xs text-red-100">
+              <span className="font-bold animate-pulse">⚠️ Kolizní riziko CPA/TCPA: {aisFeed?.danger_count}</span>
+              <button
+                type="button"
+                onClick={() => setShowAisPanel(true)}
+                className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white font-semibold"
+              >
+                Otevřít radar
+              </button>
+            </div>
+          )}
 
           {/* Quick Helper Banner (hidden while replay bar visible on small screens) */}
           {track.length <= 1 && (
@@ -1404,6 +1660,19 @@ export default function MapPage() {
             </div>
           )}
         </div>
+
+        {/* AIS & Fleet Radar side panel */}
+        {showAisPanel && (
+          <AisRadarPanel
+            feed={aisFeed}
+            loading={aisLoading}
+            includeExternal={includeExternalAis}
+            onToggleExternal={(next) => setIncludeExternalAis(next)}
+            onRefresh={() => { if (selectedVesselId) void fetchAisLive(selectedVesselId); }}
+            onFocusVessel={handleFocusAisVessel}
+            onClose={() => setShowAisPanel(false)}
+          />
+        )}
 
         {/* Windy Radar side panel */}
         {showWindy && (
