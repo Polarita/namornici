@@ -3,7 +3,8 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { syncOfflineEntries, blockedEntryCount } from '@/lib/offline-entries';
-import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, MediaItem, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
+import { vesselsApi, gpsApi, logbooksApi, entriesApi, trackingApi, mediaApi, routesApi, MediaItem, PlannedRoute, VesselTrackerConfig, StreamConnectionState } from '@/lib/api';
+import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { formatCoords } from '@/lib/units';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -40,78 +41,6 @@ interface LogbookEntry {
   category: string | null;
 }
 
-// Function to generate the style configuration for MapLibre
-const getMapStyle = (layerType: 'osm' | 'seamap' | 'satellite') => {
-  if (layerType === 'satellite') {
-    return {
-      version: 8 as const,
-      sources: {
-        'satellite': {
-          type: 'raster' as const,
-          tiles: [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          ],
-          tileSize: 256,
-          attribution: 'Tiles &copy; Esri &mdash; Source: Esri, USDA, USGS, and the GIS User Community'
-        }
-      },
-      layers: [
-        {
-          id: 'satellite',
-          type: 'raster' as const,
-          source: 'satellite',
-          minzoom: 0,
-          maxzoom: 19
-        }
-      ]
-    };
-  }
-
-  // Base OpenStreetMap Style
-  const style: any = {
-    version: 8,
-    sources: {
-      'osm': {
-        type: 'raster',
-        tiles: [
-          'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          'https://c.tile.openstreetmap.org/{z}/{x}/{y}.png'
-        ],
-        tileSize: 256,
-        attribution: '&copy; OpenStreetMap contributors'
-      }
-    },
-    layers: [
-      {
-        id: 'osm',
-        type: 'raster',
-        source: 'osm',
-        minzoom: 0,
-        maxzoom: 19
-      }
-    ]
-  };
-
-  if (layerType === 'seamap') {
-    style.sources['openseamap'] = {
-      type: 'raster',
-      tiles: ['https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '&copy; OpenSeaMap contributors'
-    };
-    style.layers.push({
-      id: 'openseamap',
-      type: 'raster',
-      source: 'openseamap',
-      minzoom: 0,
-      maxzoom: 19
-    });
-  }
-
-  return style;
-};
-
 const parseDateSafely = (dateStr: any) => {
   if (typeof dateStr !== 'string') return new Date();
   let formatted = dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T');
@@ -129,7 +58,9 @@ export default function MapPage() {
   const [entries, setEntries] = useState<LogbookEntry[]>([]);
   const [photos, setPhotos] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [layer, setLayer] = useState<'osm' | 'seamap' | 'satellite'>('osm');
+  const [layer, setLayer] = useState<MapLayerId>('openwaters');
+  const [plannedRoutes, setPlannedRoutes] = useState<PlannedRoute[]>([]);
+  const [showPlannedRoute, setShowPlannedRoute] = useState(true);
   const [showWindy, setShowWindy] = useState(false);
 
   // Modal form states for manual entry
@@ -177,7 +108,7 @@ export default function MapPage() {
 
   const markersRef = useRef<any[]>([]);
   const hasFittedBoundsRef = useRef<boolean>(false);
-  const prevLayerRef = useRef<'osm' | 'seamap' | 'satellite'>('osm');
+  const prevLayerRef = useRef<MapLayerId>('openwaters');
 
   useEffect(() => {
     setMounted(true);
@@ -790,6 +721,43 @@ export default function MapPage() {
     };
   }, [layer]);
 
+  // Fetch saved planned routes for the active vessel (overlay comparison)
+  useEffect(() => {
+    if (!token || !selectedVesselId) {
+      setPlannedRoutes([]);
+      return;
+    }
+    let cancelled = false;
+    routesApi.list(token, { vessel_id: selectedVesselId })
+      .then((list) => { if (!cancelled) setPlannedRoutes(list); })
+      .catch(() => { if (!cancelled) setPlannedRoutes([]); });
+    return () => { cancelled = true; };
+  }, [token, selectedVesselId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    if (map.getLayer('planned-route-line')) map.removeLayer('planned-route-line');
+    if (map.getSource('planned-route')) map.removeSource('planned-route');
+    if (!showPlannedRoute || plannedRoutes.length === 0) return;
+    const active = plannedRoutes[0];
+    const coords = (active.geometry_coordinates && active.geometry_coordinates.length >= 2)
+      ? active.geometry_coordinates
+      : active.waypoints.map((w) => [w.longitude, w.latitude] as [number, number]);
+    if (coords.length < 2) return;
+    map.addSource('planned-route', {
+      type: 'geojson',
+      data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} },
+    });
+    map.addLayer({
+      id: 'planned-route-line',
+      type: 'line',
+      source: 'planned-route',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#22d3ee', 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.9 },
+    });
+  }, [plannedRoutes, showPlannedRoute, layer]);
+
   // Method to redraw the GPS track line and dots
   const updateMapData = (map: any, points: GpsPoint[]) => {
     if (!map || !map.isStyleLoaded()) return;
@@ -1127,36 +1095,38 @@ export default function MapPage() {
 
       {/* Map layer controls, separate from native zoom */}
       <div className="flex flex-wrap gap-1 bg-slate-900/80 backdrop-blur border border-slate-700 p-1.5 rounded-lg">
-        <button
-          onClick={() => setLayer('osm')}
-          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-            layer === 'osm'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
-          }`}
+        {MAP_LAYERS.map((opt) => (
+          <button
+            key={opt.id}
+            onClick={() => setLayer(opt.id)}
+            title={opt.description}
+            className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
+              layer === opt.id
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            {opt.shortLabel}
+          </button>
+        ))}
+        {plannedRoutes.length > 0 && (
+          <button
+            onClick={() => setShowPlannedRoute(!showPlannedRoute)}
+            className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
+              showPlannedRoute
+                ? 'bg-cyan-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            🧭 Plán ({plannedRoutes[0].total_distance_nm.toFixed(1)} NM)
+          </button>
+        )}
+        <Link
+          href="/routes"
+          className="px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-cyan-300 hover:bg-slate-700 border border-cyan-500/30 transition"
         >
-          OSM Style
-        </button>
-        <button
-          onClick={() => setLayer('seamap')}
-          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-            layer === 'seamap'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
-          }`}
-        >
-          SeaMap Overlay
-        </button>
-        <button
-          onClick={() => setLayer('satellite')}
-          className={`px-3 py-1.5 rounded text-xs font-semibold transition ${
-            layer === 'satellite'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
-          }`}
-        >
-          Satellite
-        </button>
+          + Plánovač tras
+        </Link>
         <button
           onClick={() => setShowWindy(!showWindy)}
           className={`px-3 py-1.5 rounded text-xs font-semibold transition flex items-center gap-1.5 ${

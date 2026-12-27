@@ -18,6 +18,7 @@ from app.models import (
     User, Vessel, Logbook, LogEntry, WatchGroup, WatchSchedule, GalleyDuty,
     GpsPoint, CrewMember, AuditLog, AisTarget, GeofenceZone, CashboxExpense,
     AnchorLog, VoyageDocument, VesselTracker, VesselAutomationState, VesselTelemetrySnapshot, Media,
+    PlannedRoute, RouteWaypoint,
 )
 from app.schemas import UserCreate, UserLogin, RefreshTokenRequest, UserResponse, TokenResponse
 
@@ -279,6 +280,12 @@ def delete_me(
         db.execute(delete(VesselTracker).where(VesselTracker.vessel_id.in_(vessel_ids)))
         db.execute(delete(VesselAutomationState).where(VesselAutomationState.vessel_id.in_(vessel_ids)))
         db.execute(delete(VesselTelemetrySnapshot).where(VesselTelemetrySnapshot.vessel_id.in_(vessel_ids)))
+        route_ids = db.execute(
+            select(PlannedRoute.id).where(PlannedRoute.vessel_id.in_(vessel_ids))
+        ).scalars().all()
+        if route_ids:
+            db.execute(delete(RouteWaypoint).where(RouteWaypoint.route_id.in_(route_ids)))
+            db.execute(delete(PlannedRoute).where(PlannedRoute.id.in_(route_ids)))
 
     # Remove crew memberships on other vessels (clearing references first)
     memberships = db.query(CrewMember).filter(CrewMember.user_id == str(user.id)).all()

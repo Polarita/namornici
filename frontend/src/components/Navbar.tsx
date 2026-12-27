@@ -33,6 +33,7 @@ export default function Navbar() {
     { label: 'Meteo & Synoptika', href: '/weather', icon: '🌤️' },
     { label: 'Kotvení & Alarm', href: '/anchoring', icon: '⚓' },
     { label: 'Lodní Pokladna', href: '/cashbox', icon: '💰' },
+    { label: 'Plánovač tras', href: '/routes', icon: '🧭' },
     { label: 'Mapa & AIS', href: '/map', icon: '🗺️' },
   ];
 

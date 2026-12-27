@@ -687,3 +687,198 @@ export const trackingApi = {
     };
   },
 };
+
+
+// Maritime Route Planning API (Milestone 1)
+export interface RouteWaypointInput {
+  name?: string | null;
+  latitude: number;
+  longitude: number;
+  notes?: string | null;
+}
+
+export interface RouteWaypoint extends RouteWaypointInput {
+  id: string;
+  seq_index: number;
+}
+
+export interface RouteLeg {
+  from_index: number;
+  to_index: number;
+  from_name: string;
+  to_name: string;
+  distance_nm: number;
+  bearing_deg: number;
+  duration_hours: number;
+  eta_utc: string | null;
+}
+
+export interface RoutingProvider {
+  id: string;
+  label: string;
+  description: string;
+  configured: boolean;
+  available: boolean;
+  status: string;
+  capabilities: {
+    land_avoidance?: boolean;
+    canals?: boolean;
+    shore_buffer?: boolean;
+    bathymetry_depth?: boolean;
+    weather_polars?: boolean;
+  };
+}
+
+export interface AutorouteResult {
+  engine: string;
+  geometry_coordinates: [number, number][];
+  total_distance_nm: number;
+  estimated_duration_hours: number;
+  legs: RouteLeg[];
+  land_legs: number[];
+  warnings: string[];
+  metadata: Record<string, any>;
+}
+
+export interface RouteCheckpointWeather {
+  label: string;
+  latitude: number;
+  longitude: number;
+  bearing_deg: number;
+  wind_speed_kn: number | null;
+  wind_gusts_kn: number | null;
+  wind_direction: string | null;
+  twa_deg: number | null;
+  point_of_sail: string;
+  wave_height_m: number | null;
+  swell_height_m: number | null;
+  pressure_hpa: number | null;
+  pressure_delta_3h: number | null;
+  storm_warning: boolean;
+  comfort_score: number | null;
+  comfort_label: string | null;
+}
+
+export interface RouteAnalysisResult {
+  summary: string;
+  ai_powered: boolean;
+  checkpoints: RouteCheckpointWeather[];
+  analyzed_at: string;
+}
+
+export interface PlannedRoute {
+  id: string;
+  vessel_id: string;
+  logbook_id: string | null;
+  name: string;
+  description: string | null;
+  status: string;
+  is_public: boolean;
+  routing_engine: string;
+  avg_speed_kn: number;
+  min_depth_m: number | null;
+  vessel_polar_id: string | null;
+  planned_departure_at: string | null;
+  total_distance_nm: number;
+  estimated_duration_hours: number;
+  waypoints: RouteWaypoint[];
+  legs: RouteLeg[];
+  geometry_coordinates: [number, number][];
+  metadata: Record<string, any>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export const routesApi = {
+  providers: (token: string) =>
+    apiFetch<{ providers: RoutingProvider[] }>('/routes/providers', { token }),
+
+  list: (token: string, params?: { vessel_id?: string; logbook_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.vessel_id) qs.set('vessel_id', params.vessel_id);
+    if (params?.logbook_id) qs.set('logbook_id', params.logbook_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<PlannedRoute[]>(`/routes${suffix}`, { token });
+  },
+
+  get: (routeId: string, token: string) =>
+    apiFetch<PlannedRoute>(`/routes/${routeId}`, { token }),
+
+  create: (
+    data: {
+      vessel_id: string;
+      logbook_id?: string | null;
+      name: string;
+      description?: string | null;
+      status?: string;
+      is_public?: boolean;
+      routing_engine?: string;
+      avg_speed_kn?: number;
+      min_depth_m?: number | null;
+      vessel_polar_id?: string | null;
+      planned_departure_at?: string | null;
+      waypoints: RouteWaypointInput[];
+      geometry_coordinates?: [number, number][];
+      metadata?: Record<string, any>;
+    },
+    token: string,
+  ) => apiFetch<PlannedRoute>('/routes', { method: 'POST', body: data, token }),
+
+  update: (routeId: string, data: Record<string, any>, token: string) =>
+    apiFetch<PlannedRoute>(`/routes/${routeId}`, { method: 'PUT', body: data, token }),
+
+  delete: (routeId: string, token: string) =>
+    apiFetch<{ status: string }>(`/routes/${routeId}`, { method: 'DELETE', token }),
+
+  autoroute: (
+    data: {
+      engine: string;
+      waypoints: RouteWaypointInput[];
+      shore_buffer_nm?: number;
+      canals?: boolean;
+      avg_speed_kn?: number;
+      planned_departure_at?: string | null;
+      options?: Record<string, any>;
+    },
+    token: string,
+  ) => apiFetch<AutorouteResult>('/routes/autoroute', { method: 'POST', body: data, token }),
+
+  importGpx: async (file: File, avgSpeedKn: number, token: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('avg_speed_kn', String(avgSpeedKn));
+    const res = await fetchWithAuth('/routes/import-gpx', { method: 'POST', body: fd }, token);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Import GPX selhal' }));
+      throw new ApiError(err.detail || 'Import GPX selhal', res.status);
+    }
+    return res.json() as Promise<{
+      name: string;
+      waypoints: RouteWaypointInput[];
+      legs: RouteLeg[];
+      total_distance_nm: number;
+      estimated_duration_hours: number;
+      downsampled: boolean;
+    }>;
+  },
+
+  exportGpxBlob: async (routeId: string, token: string): Promise<Blob> => {
+    const res = await fetchWithAuth(`/routes/${routeId}/export.gpx`, { method: 'GET' }, token);
+    if (!res.ok) {
+      throw new ApiError('Export GPX selhal', res.status);
+    }
+    return res.blob();
+  },
+
+  analyze: (routeId: string, token: string, language = 'cs') =>
+    apiFetch<RouteAnalysisResult>(`/routes/${routeId}/analyze?language=${encodeURIComponent(language)}`, {
+      method: 'POST',
+      token,
+    }),
+
+  listPublicForLogbook: async (logbookId: string): Promise<PlannedRoute[]> => {
+    const res = await fetch(`${API_BASE}/routes/public/logbook/${logbookId}`);
+    if (!res.ok) return [];
+    return res.json();
+  },
+};

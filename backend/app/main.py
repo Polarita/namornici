@@ -13,7 +13,7 @@ from app.services.audit_service import register_audit_listeners
 from app.api.v1 import (
     auth, vessels, logbooks, entries, gps, ai, export, modules,
     dashboard, crew, weather, watches, galley, ais, geofences,
-    cashbox, anchoring, documents, tracking, media, mcp,
+    cashbox, anchoring, documents, tracking, media, mcp, routes,
 )
 
 # Register SQLAlchemy audit listeners once
@@ -95,6 +95,7 @@ app.include_router(documents.router, prefix=f"{api_prefix}/documents", tags=["do
 app.include_router(tracking.router, prefix=f"{api_prefix}/tracking", tags=["tracking"])
 app.include_router(media.router, prefix=f"{api_prefix}/media", tags=["media"])
 app.include_router(mcp.router, prefix=f"{api_prefix}/mcp", tags=["mcp"])
+app.include_router(routes.router, prefix=f"{api_prefix}/routes", tags=["routes"])
 
 
 @app.get("/healthz")

@@ -1,7 +1,7 @@
 """Pydantic schemas for API request/response validation."""
 import re
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
 
@@ -625,3 +625,111 @@ class VesselTelemetryResponse(BaseModel):
     battery_v: Optional[float] = None
     source: Optional[str] = None
     updated_at: Optional[datetime] = None
+
+
+# ── Maritime Route Planning Schemas ─────────────────────────────────────
+
+class WaypointIn(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=120)
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    notes: Optional[str] = None
+
+
+class WaypointOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    seq_index: int
+    name: Optional[str] = None
+    latitude: float
+    longitude: float
+    notes: Optional[str] = None
+
+
+class RouteLegOut(BaseModel):
+    from_index: int
+    to_index: int
+    from_name: str
+    to_name: str
+    distance_nm: float
+    bearing_deg: float
+    duration_hours: float
+    eta_utc: Optional[str] = None
+
+
+class PlannedRouteCreate(BaseModel):
+    vessel_id: UUID
+    logbook_id: Optional[UUID] = None
+    name: str = Field(..., min_length=1, max_length=160)
+    description: Optional[str] = None
+    status: str = Field(default="draft", max_length=20)
+    is_public: bool = False
+    routing_engine: str = Field(default="manual", max_length=32)
+    avg_speed_kn: float = Field(default=5.5, gt=0.1, le=50.0)
+    min_depth_m: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    vessel_polar_id: Optional[str] = Field(default=None, max_length=120)
+    planned_departure_at: Optional[datetime] = None
+    waypoints: List[WaypointIn] = Field(default_factory=list, max_length=100)
+    geometry_coordinates: Optional[List[List[float]]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class PlannedRouteUpdate(BaseModel):
+    logbook_id: Optional[UUID] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = None
+    status: Optional[str] = Field(default=None, max_length=20)
+    is_public: Optional[bool] = None
+    routing_engine: Optional[str] = Field(default=None, max_length=32)
+    avg_speed_kn: Optional[float] = Field(default=None, gt=0.1, le=50.0)
+    min_depth_m: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    vessel_polar_id: Optional[str] = Field(default=None, max_length=120)
+    planned_departure_at: Optional[datetime] = None
+    waypoints: Optional[List[WaypointIn]] = Field(default=None, max_length=100)
+    geometry_coordinates: Optional[List[List[float]]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class PlannedRouteResponse(BaseModel):
+    id: UUID
+    vessel_id: UUID
+    logbook_id: Optional[UUID] = None
+    name: str
+    description: Optional[str] = None
+    status: str
+    is_public: bool
+    routing_engine: str
+    avg_speed_kn: float
+    min_depth_m: Optional[float] = None
+    vessel_polar_id: Optional[str] = None
+    planned_departure_at: Optional[datetime] = None
+    total_distance_nm: float
+    estimated_duration_hours: float
+    waypoints: List[WaypointOut] = Field(default_factory=list)
+    legs: List[RouteLegOut] = Field(default_factory=list)
+    geometry_coordinates: List[List[float]] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class AutorouteRequest(BaseModel):
+    engine: str = Field(default="asw", max_length=32)
+    waypoints: List[WaypointIn] = Field(..., min_length=2, max_length=30)
+    shore_buffer_nm: float = Field(default=0.2, ge=0.0, le=5.0)
+    canals: bool = True
+    avg_speed_kn: float = Field(default=5.5, gt=0.1, le=50.0)
+    planned_departure_at: Optional[datetime] = None
+    options: Optional[Dict[str, Any]] = None
+
+
+class AutorouteResponse(BaseModel):
+    engine: str
+    geometry_coordinates: List[List[float]]
+    total_distance_nm: float
+    estimated_duration_hours: float
+    legs: List[RouteLegOut]
+    land_legs: List[int] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)

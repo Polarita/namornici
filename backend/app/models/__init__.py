@@ -443,3 +443,49 @@ class VesselTelemetrySnapshot(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     vessel = relationship("Vessel")
+
+
+class PlannedRoute(Base):
+    __tablename__ = "planned_routes"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    vessel_id = Column(String(36), ForeignKey("vessels.id", ondelete="CASCADE"), nullable=False, index=True)
+    logbook_id = Column(String(36), ForeignKey("logbooks.id", ondelete="SET NULL"), nullable=True, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False, default="draft")
+    is_public = Column(Boolean, nullable=False, default=False)
+    routing_engine = Column(String(32), nullable=False, default="manual")
+    avg_speed_kn = Column(Float, nullable=False, default=5.5)
+    min_depth_m = Column(Float, nullable=True)
+    vessel_polar_id = Column(String(120), nullable=True)
+    planned_departure_at = Column(DateTime, nullable=True)
+    total_distance_nm = Column(Float, nullable=False, default=0.0)
+    estimated_duration_hours = Column(Float, nullable=False, default=0.0)
+    geometry_json = Column(Text, nullable=True)
+    metadata_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    vessel = relationship("Vessel")
+    logbook = relationship("Logbook")
+    waypoints = relationship(
+        "RouteWaypoint",
+        back_populates="route",
+        cascade="all, delete-orphan",
+        order_by="RouteWaypoint.seq_index",
+    )
+
+
+class RouteWaypoint(Base):
+    __tablename__ = "route_waypoints"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    route_id = Column(String(36), ForeignKey("planned_routes.id", ondelete="CASCADE"), nullable=False, index=True)
+    seq_index = Column(Integer, nullable=False)
+    name = Column(String(120), nullable=True)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    notes = Column(Text, nullable=True)
+
+    route = relationship("PlannedRoute", back_populates="waypoints")

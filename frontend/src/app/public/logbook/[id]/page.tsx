@@ -3,7 +3,8 @@
 import { useEffect, useState, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { publicApi } from '@/lib/api';
+import { publicApi, routesApi, PlannedRoute } from '@/lib/api';
+import { getMapStyle, MAP_LAYERS, MapLayerId } from '@/lib/map-styles';
 import { API_BASE } from '@/lib/paths';
 import { formatCoords } from '@/lib/units';
 import * as maplibregl from 'maplibre-gl';
@@ -42,76 +43,6 @@ interface LogEntry {
   category?: string | null;
 }
 
-const getMapStyle = (layerType: 'osm' | 'seamap' | 'satellite') => {
-  if (layerType === 'satellite') {
-    return {
-      version: 8 as const,
-      sources: {
-        'satellite': {
-          type: 'raster' as const,
-          tiles: [
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          ],
-          tileSize: 256,
-          attribution: 'Tiles &copy; Esri'
-        }
-      },
-      layers: [
-        {
-          id: 'satellite',
-          type: 'raster' as const,
-          source: 'satellite',
-          minzoom: 0,
-          maxzoom: 19
-        }
-      ]
-    };
-  }
-
-  const style: any = {
-    version: 8,
-    sources: {
-      'osm': {
-        type: 'raster',
-        tiles: [
-          'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          'https://c.tile.openstreetmap.org/{z}/{x}/{y}.png'
-        ],
-        tileSize: 256,
-        attribution: '&copy; OpenStreetMap contributors'
-      }
-    },
-    layers: [
-      {
-        id: 'osm',
-        type: 'raster',
-        source: 'osm',
-        minzoom: 0,
-        maxzoom: 19
-      }
-    ]
-  };
-
-  if (layerType === 'seamap') {
-    style.sources['openseamap'] = {
-      type: 'raster',
-      tiles: ['https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '&copy; OpenSeaMap'
-    };
-    style.layers.push({
-      id: 'openseamap',
-      type: 'raster',
-      source: 'openseamap',
-      minzoom: 0,
-      maxzoom: 19
-    });
-  }
-
-  return style;
-};
-
 const parseDateSafely = (dateStr: string) => {
   if (!dateStr) return new Date();
   let formatted = dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T');
@@ -130,7 +61,8 @@ export default function PublicLogbookViewPage() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [track, setTrack] = useState<GpsPoint[]>([]);
   const [loading, setLoading] = useState(true);
-  const [layer, setLayer] = useState<'osm' | 'seamap' | 'satellite'>('seamap');
+  const [layer, setLayer] = useState<MapLayerId>('openwaters');
+  const [publicRoutes, setPublicRoutes] = useState<PlannedRoute[]>([]);
   const [mounted, setMounted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
@@ -139,7 +71,7 @@ export default function PublicLogbookViewPage() {
   const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hasFittedBoundsRef = useRef(false);
-  const prevLayerRef = useRef<'osm' | 'seamap' | 'satellite'>('seamap');
+  const prevLayerRef = useRef<MapLayerId>('openwaters');
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any | null>(null);
@@ -251,6 +183,41 @@ export default function PublicLogbookViewPage() {
       map.off('style.load', onStyleLoad);
     };
   }, [layer]);
+
+  useEffect(() => {
+    if (!logbook?.id) return;
+    routesApi.listPublicForLogbook(logbook.id).then(setPublicRoutes).catch(() => setPublicRoutes([]));
+  }, [logbook?.id]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const draw = () => {
+      if (!map.isStyleLoaded()) return;
+      if (map.getLayer('public-planned-route-line')) map.removeLayer('public-planned-route-line');
+      if (map.getSource('public-planned-route')) map.removeSource('public-planned-route');
+      if (publicRoutes.length === 0) return;
+      const r = publicRoutes[0];
+      const coords = (r.geometry_coordinates && r.geometry_coordinates.length >= 2)
+        ? r.geometry_coordinates
+        : r.waypoints.map((w) => [w.longitude, w.latitude]);
+      if (coords.length < 2) return;
+      map.addSource('public-planned-route', {
+        type: 'geojson',
+        data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} },
+      });
+      map.addLayer({
+        id: 'public-planned-route-line',
+        type: 'line',
+        source: 'public-planned-route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#22d3ee', 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.9 },
+      });
+    };
+    draw();
+    map.on('style.load', draw);
+    return () => { map.off('style.load', draw); };
+  }, [publicRoutes, layer]);
 
   // 5. Connect anonymous SSE live stream for public logbook
   useEffect(() => {
@@ -411,31 +378,19 @@ export default function PublicLogbookViewPage() {
           )}
 
           {/* Layer switcher */}
-          <div className="absolute bottom-6 left-6 z-10 bg-[#0f1011]/90 border border-white/[0.08] rounded-lg p-1 flex gap-1 shadow-2xl backdrop-blur-sm">
-            <button
-              onClick={() => setLayer('osm')}
-              className={`px-3 py-1 rounded text-[10px] font-medium transition ${
-                layer === 'osm' ? 'bg-[#5e6ad2] text-white' : 'text-[#8a8f98] hover:text-white'
-              }`}
-            >
-              OSM Map
-            </button>
-            <button
-              onClick={() => setLayer('seamap')}
-              className={`px-3 py-1 rounded text-[10px] font-medium transition ${
-                layer === 'seamap' ? 'bg-[#5e6ad2] text-white' : 'text-[#8a8f98] hover:text-white'
-              }`}
-            >
-              Nautical
-            </button>
-            <button
-              onClick={() => setLayer('satellite')}
-              className={`px-3 py-1 rounded text-[10px] font-medium transition ${
-                layer === 'satellite' ? 'bg-[#5e6ad2] text-white' : 'text-[#8a8f98] hover:text-white'
-              }`}
-            >
-              Satellite
-            </button>
+          <div className="absolute bottom-6 left-6 z-10 bg-[#0f1011]/90 border border-white/[0.08] rounded-lg p-1 flex flex-wrap gap-1 shadow-2xl backdrop-blur-sm">
+            {MAP_LAYERS.map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => setLayer(opt.id)}
+                title={opt.description}
+                className={`px-3 py-1 rounded text-[10px] font-medium transition ${
+                  layer === opt.id ? 'bg-[#5e6ad2] text-white' : 'text-[#8a8f98] hover:text-white'
+                }`}
+              >
+                {opt.shortLabel}
+              </button>
+            ))}
           </div>
         </div>
 

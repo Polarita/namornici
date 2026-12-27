@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'logbook-shell-v1';
+const SHELL_CACHE = 'logbook-shell-v2';
 const TILES_CACHE = 'logbook-tiles-v1';
 const MAX_TILES = 250;
 const SHELL_URLS = [
@@ -6,6 +6,7 @@ const SHELL_URLS = [
   '/logbook',
   '/logbook/new',
   '/map',
+  '/routes',
   '/weather',
   '/gallery',
   '/manifest.json',
@@ -67,7 +68,8 @@ self.addEventListener('fetch', (event) => {
   // Map tiles (OSM & OpenSeaMap): Stale-While-Revalidate
   if (
     url.hostname.endsWith('tile.openstreetmap.org') ||
-    url.hostname === 'tiles.openseamap.org'
+    url.hostname === 'tiles.openseamap.org' ||
+    url.hostname === 'tiles.emodnet-bathymetry.eu'
   ) {
     event.respondWith(
       caches.open(TILES_CACHE).then(async (cache) => {
