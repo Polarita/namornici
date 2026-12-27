@@ -1,0 +1,7 @@
+FROM docker.io/library/node:22-bookworm-slim
+WORKDIR /app
+COPY --chown=1000:1000 weather-router/server.mjs ./server.mjs
+USER 1000:1000
+ENV NODE_ENV=production PORT=3001 TACKTICIAN_SITE_DIR=/app/tacktician/site
+EXPOSE 3001
+CMD ["node", "/app/server.mjs"]

@@ -6,7 +6,9 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import Navbar from '@/components/Navbar';
 import {
+  BestDepartureOption,
   logbooksApi,
+  OrcBoat,
   PlannedRoute,
   RouteAnalysisResult,
   RouteLeg,
@@ -88,6 +90,15 @@ export default function RoutesPlannerPage() {
   const [serverDistanceNm, setServerDistanceNm] = useState<number | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [analysis, setAnalysis] = useState<RouteAnalysisResult | null>(null);
+  const [polarQuery, setPolarQuery] = useState('');
+  const [polarResults, setPolarResults] = useState<OrcBoat[]>([]);
+  const [selectedBoat, setSelectedBoat] = useState<OrcBoat | null>(null);
+  const [minDepthM, setMinDepthM] = useState(2.3);
+  const [tackPenaltySec, setTackPenaltySec] = useState(60);
+  const [motorWindKn, setMotorWindKn] = useState(4.0);
+  const [pacePct, setPacePct] = useState(100);
+  const [weatherMeta, setWeatherMeta] = useState<Record<string, any> | null>(null);
+  const [bestDepartures, setBestDepartures] = useState<BestDepartureOption[]>([]);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -117,8 +128,11 @@ export default function RoutesPlannerPage() {
       setLogbooks(lbs as LogbookItem[]);
       const list = provRes?.providers || [];
       setProviders(list);
+      const wr = list.find((p) => p.id === 'weather');
       const asw = list.find((p) => p.id === 'asw');
-      if (!asw?.available) setEngine('manual');
+      if (wr?.available) setEngine('weather');
+      else if (asw?.available) setEngine('asw');
+      else setEngine('manual');
       if ((vs as VesselItem[]).length > 0) {
         const stored = localStorage.getItem('selectedVesselId');
         const pick = (vs as VesselItem[]).find((v) => v.id === stored) || (vs as VesselItem[])[0];
@@ -137,6 +151,25 @@ export default function RoutesPlannerPage() {
       .then(setSavedRoutes)
       .catch(() => setSavedRoutes([]));
   }, [token, selectedVesselId]);
+
+  useEffect(() => {
+    if (!token || engine !== 'weather') return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      routesApi.searchPolars(polarQuery, token, 15)
+        .then((res) => {
+          if (cancelled) return;
+          setPolarResults(res.boats || []);
+          if (!selectedBoat && res.boats?.length) {
+            const pick = res.boats[0];
+            setSelectedBoat(pick);
+            setMinDepthM(Number(Math.max(1.5, (pick.draft || 2.0) + 0.5).toFixed(1)));
+          }
+        })
+        .catch(() => {});
+    }, 220);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [token, engine, polarQuery]);
 
   const vesselLogbooks = useMemo(
     () => logbooks.filter((lb) => !lb.vessel_id || lb.vessel_id === selectedVesselId),
@@ -351,6 +384,14 @@ export default function RoutesPlannerPage() {
           canals,
           avg_speed_kn: avgSpeedKn,
           planned_departure_at: departureAt ? new Date(departureAt).toISOString() : null,
+          options: engine === 'weather' ? {
+            boat_id: selectedBoat?.id,
+            pace: pacePct / 100,
+            min_depth_m: minDepthM,
+            tack_penalty_sec: tackPenaltySec,
+            motor_speed_kn: avgSpeedKn,
+            motor_wind_kn: motorWindKn,
+          } : undefined,
         },
         token,
       );
@@ -358,10 +399,44 @@ export default function RoutesPlannerPage() {
       setServerLegs(res.legs);
       setServerDistanceNm(res.total_distance_nm);
       setWarnings(res.warnings || []);
+      setWeatherMeta(engine === 'weather' ? (res.metadata || null) : null);
+      setBestDepartures([]);
       setNotice(`Trasa spočítána (${res.engine}): ${res.total_distance_nm.toFixed(1)} NM, ~${res.estimated_duration_hours.toFixed(1)} h.`);
       fitToCoords(res.geometry_coordinates);
     } catch (err: any) {
       setError(err?.message || 'Výpočet mořské trasy selhal.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleBestDeparture = async () => {
+    if (!token || waypoints.length < 2) {
+      setError('Přidejte na mapu alespoň 2 waypointy.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setBusy('best-dep');
+    try {
+      const res = await routesApi.bestDeparture(
+        {
+          waypoints,
+          boat_id: selectedBoat?.id,
+          pace: pacePct / 100,
+          depart_utc: departureAt ? new Date(departureAt).toISOString() : null,
+          min_depth_m: minDepthM,
+          tack_penalty_sec: tackPenaltySec,
+          motor_speed_kn: avgSpeedKn,
+          motor_wind_kn: motorWindKn,
+          offsets_hours: [0, 3, 6, 12, 24],
+        },
+        token,
+      );
+      setBestDepartures(res.options || []);
+      setNotice(`Porovnáno ${(res.options || []).length} oken vyplutí pro ${res.boat?.type || 'loď'}.`);
+    } catch (err: any) {
+      setError(err?.message || 'Výpočet nejvhodnějšího vyplutí selhal.');
     } finally {
       setBusy(null);
     }
@@ -387,9 +462,12 @@ export default function RoutesPlannerPage() {
       is_public: isPublic,
       routing_engine: engine,
       avg_speed_kn: avgSpeedKn,
+      min_depth_m: engine === 'weather' ? minDepthM : null,
+      vessel_polar_id: engine === 'weather' && selectedBoat ? `${selectedBoat.id}:${selectedBoat.type}` : null,
       planned_departure_at: departureAt ? new Date(departureAt).toISOString() : null,
       waypoints,
       geometry_coordinates: geometryCoords.length >= 2 ? geometryCoords : waypoints.map((w) => [w.longitude, w.latitude] as [number, number]),
+      metadata: weatherMeta ? { weather_routing: weatherMeta } : undefined,
     };
     try {
       const saved = editingRouteId
@@ -689,6 +767,109 @@ export default function RoutesPlannerPage() {
               </label>
             </div>
           </div>
+
+          {/* Milestone 2: Sailing Polar & Draft Settings */}
+          {engine === 'weather' && (
+            <div className="rounded-lg border border-cyan-800/50 bg-cyan-950/20 p-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-cyan-300">⛵ ORC polára & ponor</span>
+                {selectedBoat && (
+                  <span className="truncate max-w-[200px] text-[10px] text-slate-300" title={selectedBoat.type}>
+                    {selectedBoat.type} ({selectedBoat.draft.toFixed(2)} m)
+                  </span>
+                )}
+              </div>
+              <input
+                value={polarQuery}
+                onChange={(e) => setPolarQuery(e.target.value)}
+                placeholder="Hledat loď z 7 381 ORC certifikátů (např. Bavaria 46)"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+              />
+              {polarResults.length > 0 && (
+                <div className="max-h-28 overflow-y-auto rounded border border-slate-800 bg-slate-950/90 divide-y divide-slate-800/70">
+                  {polarResults.slice(0, 8).map((b) => (
+                    <button
+                      key={b.id}
+                      onClick={() => {
+                        setSelectedBoat(b);
+                        setMinDepthM(Number(Math.max(1.5, (b.draft || 2.0) + 0.5).toFixed(1)));
+                        setPolarQuery(b.type);
+                      }}
+                      className={`w-full px-2 py-1 text-left flex justify-between hover:bg-slate-800 ${
+                        selectedBoat?.id === b.id ? 'bg-cyan-900/40 text-cyan-200' : 'text-slate-300'
+                      }`}
+                    >
+                      <span className="truncate">{b.type} {b.name ? `· ${b.name}` : ''}</span>
+                      <span className="shrink-0 pl-2 text-[10px] text-slate-400">{b.draft.toFixed(2)} m</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-4 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Hloubka (m)</span>
+                  <input type="number" min="0" max="20" step="0.1" value={minDepthM} onChange={(e) => setMinDepthM(Number(e.target.value) || 0)} className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Obrat (s)</span>
+                  <input type="number" min="0" max="600" step="10" value={tackPenaltySec} onChange={(e) => setTackPenaltySec(Number(e.target.value) || 0)} className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Motor &lt;kn</span>
+                  <input type="number" min="0" max="15" step="0.5" value={motorWindKn} onChange={(e) => setMotorWindKn(Number(e.target.value) || 0)} className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-slate-400">Polára %</span>
+                  <input type="number" min="50" max="120" step="5" value={pacePct} onChange={(e) => setPacePct(Number(e.target.value) || 100)} className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-white" />
+                </label>
+              </div>
+              <button
+                onClick={handleBestDeparture}
+                disabled={busy !== null || waypoints.length < 2}
+                className="w-full rounded bg-teal-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
+              >
+                {busy === 'best-dep' ? 'Porovnávám okna vyplutí…' : '⏱️ Best Departure (srovnat +0/+3/+6/+12/+24 h)'}
+              </button>
+              {weatherMeta && (
+                <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
+                  <span className="rounded bg-slate-900 px-2 py-0.5 text-cyan-200">Obraty: {weatherMeta.tacks ?? 0}</span>
+                  <span className="rounded bg-slate-900 px-2 py-0.5 text-amber-200">Motor: {Number(weatherMeta.motor_hours ?? 0).toFixed(1)} h</span>
+                  <span className="rounded bg-slate-900 px-2 py-0.5 text-emerald-200">Comfort: {weatherMeta.comfort_avg ?? '—'} %</span>
+                </div>
+              )}
+              {bestDepartures.length > 0 && (
+                <div className="space-y-1 pt-1">
+                  {bestDepartures.map((opt) => (
+                    <button
+                      key={opt.offset_hours}
+                      disabled={!!opt.error}
+                      onClick={() => {
+                        if (opt.geometry_coordinates?.length) setGeometryCoords(opt.geometry_coordinates);
+                        if (typeof opt.distance_nm === 'number') setServerDistanceNm(opt.distance_nm);
+                        if (opt.depart_utc) setDepartureAt(opt.depart_utc.slice(0, 16));
+                        setWeatherMeta({ tacks: opt.tacks, motor_hours: opt.motor_hours, comfort_avg: opt.comfort_avg });
+                      }}
+                      className="w-full flex items-center justify-between rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-[10px] hover:border-cyan-600 disabled:opacity-50"
+                    >
+                      <span className="font-semibold text-white">+{opt.offset_hours} h</span>
+                      {opt.error ? (
+                        <span className="text-red-300 truncate max-w-[200px]">{opt.error}</span>
+                      ) : (
+                        <>
+                          <span className="text-cyan-300">{opt.duration_hours?.toFixed(1)} h · {opt.distance_nm?.toFixed(1)} NM</span>
+                          <span className="text-slate-300">CI {opt.comfort_avg ?? '—'}%</span>
+                          <span className="space-x-1">
+                            {opt.is_fastest && <span className="rounded bg-blue-600 px-1 py-0.5 text-[9px] text-white">Nejrychlejší</span>}
+                            {opt.is_most_comfortable && <span className="rounded bg-emerald-600 px-1 py-0.5 text-[9px] text-white">Pohoda</span>}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="grid grid-cols-2 gap-2">

@@ -247,15 +247,18 @@ class AswRoutingProvider(SeaRoutingProvider):
         }
 
 
-class WeatherRouterPlaceholderProvider(SeaRoutingProvider):
-    """Reserved slot populated by Milestone 2 (logbook-weather-router container)."""
+class WeatherRoutingProvider(SeaRoutingProvider):
+    """Self-hosted sailing weather router (Tacktician MIT + 7,381 ORC polars + EMODnet/OSM depth mesh)."""
     provider_id = "weather"
-    label = "Plachetnicový Weather Router (Milník 2)"
-    description = "Připravený modulární slot pro polární/větrný routing s ponorem a křižováním."
+    label = "Plachetnicový Weather Router (ORC poláry + vítr + hloubky)"
+    description = (
+        "Samostatný MIT router nad 7 381 ORC polárami, EMODnet/OSM hloubkovým meshem "
+        "a živým Open-Meteo větrem/vlnami/proudy (Evropa a Středomoří)."
+    )
     capabilities = {
         "land_avoidance": True,
-        "canals": True,
-        "shore_buffer": True,
+        "canals": False,
+        "shore_buffer": False,
         "bathymetry_depth": True,
         "weather_polars": True,
     }
@@ -263,15 +266,50 @@ class WeatherRouterPlaceholderProvider(SeaRoutingProvider):
     def is_configured(self) -> bool:
         return bool(settings.WEATHER_ROUTER_URL and settings.WEATHER_ROUTER_URL.strip())
 
+    def _client(self, timeout: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=(settings.WEATHER_ROUTER_URL or "").rstrip("/"), timeout=timeout)
+
+    def _headers(self) -> Dict[str, str]:
+        if settings.WEATHER_ROUTER_API_KEY:
+            return {"X-Api-Key": settings.WEATHER_ROUTER_API_KEY}
+        return {}
+
     async def health(self) -> Dict[str, Any]:
         if not self.is_configured():
-            return {"available": False, "status": "planned_milestone_2"}
+            return {"available": False, "status": "not_configured"}
         try:
-            async with httpx.AsyncClient(base_url=(settings.WEATHER_ROUTER_URL or "").rstrip("/"), timeout=5.0) as client:
+            async with self._client(timeout=5.0) as client:
                 res = await client.get("/health")
-            return {"available": res.status_code == 200, "status": "ready" if res.status_code == 200 else f"http_{res.status_code}"}
-        except Exception:
+            if res.status_code == 200:
+                data = res.json() if res.headers.get("content-type", "").startswith("application/json") else {}
+                return {
+                    "available": bool(data.get("ok")),
+                    "status": "ready" if data.get("ok") else "degraded",
+                    "boats_count": data.get("boats_count"),
+                }
+            return {"available": False, "status": f"http_{res.status_code}"}
+        except Exception as exc:
+            logger.warning("Weather router health check failed: %s", type(exc).__name__)
             return {"available": False, "status": "unreachable"}
+
+    async def search_boats(self, query: str = "", limit: int = 25) -> Dict[str, Any]:
+        if not self.is_configured():
+            raise RoutingProviderUnavailableError("Weather router (WEATHER_ROUTER_URL) není nakonfigurován.")
+        try:
+            async with self._client(timeout=10.0) as client:
+                res = await client.get(
+                    "/boats",
+                    params={"q": query, "limit": max(1, min(int(limit), 50))},
+                    headers=self._headers(),
+                )
+            if res.status_code == 401:
+                raise RoutingProviderUnavailableError("Neplatný API klíč pro weather router.")
+            if res.status_code != 200:
+                raise RoutingProviderUnavailableError(f"Weather router vrátil HTTP {res.status_code}.")
+            return res.json()
+        except httpx.HTTPError as exc:
+            logger.warning("Weather router /boats failed: %s", type(exc).__name__)
+            raise RoutingProviderUnavailableError("Weather router je dočasně nedostupný.")
 
     async def compute_route(
         self,
@@ -281,13 +319,117 @@ class WeatherRouterPlaceholderProvider(SeaRoutingProvider):
         canals: bool = True,
         options: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        raise RoutingProviderUnavailableError("Weather router zatím není nasazen (plánováno v Milníku 2).")
+        if not self.is_configured():
+            raise RoutingProviderUnavailableError("Weather router (WEATHER_ROUTER_URL) není nakonfigurován.")
+        opts = dict(options or {})
+        payload = {
+            "waypoints": [
+                {"name": w.get("name"), "latitude": float(w["latitude"]), "longitude": float(w["longitude"])}
+                for w in waypoints
+            ],
+            "boat_id": opts.get("boat_id"),
+            "pace": opts.get("pace", 1.0),
+            "depart_utc": opts.get("depart_utc"),
+            "min_depth_m": opts.get("min_depth_m"),
+            "tack_penalty_sec": opts.get("tack_penalty_sec", 60),
+            "motor_speed_kn": opts.get("motor_speed_kn", 5.5),
+            "motor_wind_kn": opts.get("motor_wind_kn", 4.0),
+            "max_wind_kn": opts.get("max_wind_kn", 35),
+            "max_waves_m": opts.get("max_waves_m", 3.5),
+            "avoid": opts.get("avoid") or [],
+        }
+        try:
+            async with self._client(timeout=60.0) as client:
+                res = await client.post("/route", json=payload, headers=self._headers())
+            if res.status_code == 401:
+                raise RoutingProviderUnavailableError("Neplatný API klíč pro weather router.")
+            if res.status_code in (400, 422):
+                err = "Nelze naplánovat trasu přes weather router."
+                try:
+                    err = (res.json() or {}).get("error") or err
+                except Exception:
+                    pass
+                raise ValueError(err)
+            if res.status_code != 200:
+                raise RoutingProviderUnavailableError(f"Weather router vrátil HTTP {res.status_code}.")
+            data = res.json() or {}
+        except httpx.HTTPError as exc:
+            logger.warning("Weather router /route failed: %s", type(exc).__name__)
+            raise RoutingProviderUnavailableError("Weather router je dočasně nedostupný.")
+
+        return {
+            "engine": self.provider_id,
+            "geometry_coordinates": data.get("geometry_coordinates") or [],
+            "total_distance_nm": float(data.get("total_distance_nm") or 0.0),
+            "estimated_duration_hours": float(data.get("estimated_duration_hours") or 0.0),
+            "leg_distances_nm": data.get("leg_distances_nm") or [],
+            "land_legs": [],
+            "warnings": data.get("warnings") or [],
+            "metadata": {
+                "depart_utc": data.get("depart_utc"),
+                "arrival_utc": data.get("arrival_utc"),
+                "tacks": data.get("tacks", 0),
+                "gybes": data.get("gybes", 0),
+                "motor_hours": data.get("motor_hours", 0.0),
+                "wind_min_kn": data.get("wind_min_kn"),
+                "wind_max_kn": data.get("wind_max_kn"),
+                "comfort_min": data.get("comfort_min"),
+                "comfort_avg": data.get("comfort_avg"),
+                "comfort_max": data.get("comfort_max"),
+                "boat": data.get("boat"),
+                "min_depth_m": data.get("min_depth_m"),
+                "pace": data.get("pace"),
+            },
+        }
+
+    async def best_departure(
+        self,
+        waypoints: List[Dict[str, Any]],
+        options: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if not self.is_configured():
+            raise RoutingProviderUnavailableError("Weather router (WEATHER_ROUTER_URL) není nakonfigurován.")
+        opts = dict(options or {})
+        payload = {
+            "waypoints": [
+                {"name": w.get("name"), "latitude": float(w["latitude"]), "longitude": float(w["longitude"])}
+                for w in waypoints
+            ],
+            "boat_id": opts.get("boat_id"),
+            "pace": opts.get("pace", 1.0),
+            "depart_utc": opts.get("depart_utc"),
+            "min_depth_m": opts.get("min_depth_m"),
+            "tack_penalty_sec": opts.get("tack_penalty_sec", 60),
+            "motor_speed_kn": opts.get("motor_speed_kn", 5.5),
+            "motor_wind_kn": opts.get("motor_wind_kn", 4.0),
+            "max_wind_kn": opts.get("max_wind_kn", 35),
+            "max_waves_m": opts.get("max_waves_m", 3.5),
+            "offsets_hours": opts.get("offsets_hours") or [0, 3, 6, 12, 24],
+        }
+        try:
+            async with self._client(timeout=90.0) as client:
+                res = await client.post("/best-departure", json=payload, headers=self._headers())
+            if res.status_code == 401:
+                raise RoutingProviderUnavailableError("Neplatný API klíč pro weather router.")
+            if res.status_code in (400, 422):
+                err = "Nelze spočítat okna vyplutí."
+                try:
+                    err = (res.json() or {}).get("error") or err
+                except Exception:
+                    pass
+                raise ValueError(err)
+            if res.status_code != 200:
+                raise RoutingProviderUnavailableError(f"Weather router vrátil HTTP {res.status_code}.")
+            return res.json()
+        except httpx.HTTPError as exc:
+            logger.warning("Weather router /best-departure failed: %s", type(exc).__name__)
+            raise RoutingProviderUnavailableError("Weather router je dočasně nedostupný.")
 
 
 _PROVIDERS: Dict[str, SeaRoutingProvider] = {
     "manual": ManualRoutingProvider(),
     "asw": AswRoutingProvider(),
-    "weather": WeatherRouterPlaceholderProvider(),
+    "weather": WeatherRoutingProvider(),
 }
 
 

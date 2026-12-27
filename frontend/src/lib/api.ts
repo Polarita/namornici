@@ -876,9 +876,68 @@ export const routesApi = {
       token,
     }),
 
+  searchPolars: (q: string, token: string, limit = 20) =>
+    apiFetch<{ boats: OrcBoat[]; total: number }>(
+      `/routes/polars?q=${encodeURIComponent(q)}&limit=${limit}`,
+      { token },
+    ),
+
+  bestDeparture: (
+    data: {
+      waypoints: RouteWaypointInput[];
+      boat_id?: number | null;
+      pace?: number;
+      depart_utc?: string | null;
+      min_depth_m?: number | null;
+      tack_penalty_sec?: number;
+      motor_speed_kn?: number;
+      motor_wind_kn?: number;
+      max_wind_kn?: number;
+      max_waves_m?: number;
+      offsets_hours?: number[];
+    },
+    token: string,
+  ) => apiFetch<BestDepartureResult>('/routes/best-departure', { method: 'POST', body: data, token }),
+
   listPublicForLogbook: async (logbookId: string): Promise<PlannedRoute[]> => {
     const res = await fetch(`${API_BASE}/routes/public/logbook/${logbookId}`);
     if (!res.ok) return [];
     return res.json();
   },
 };
+
+
+// Milestone 2: Sailing Weather Router (ORC Polars & Best Departure)
+export interface OrcBoat {
+  id: number;
+  type: string;
+  name: string;
+  sailnumber: string;
+  draft: number;
+  length: number;
+}
+
+export interface BestDepartureOption {
+  offset_hours: number;
+  depart_utc?: string;
+  arrival_utc?: string;
+  duration_hours?: number;
+  distance_nm?: number;
+  tacks?: number;
+  gybes?: number;
+  motor_hours?: number;
+  wind_min_kn?: number | null;
+  wind_max_kn?: number | null;
+  comfort_min?: number | null;
+  comfort_avg?: number | null;
+  comfort_max?: number | null;
+  geometry_coordinates?: [number, number][];
+  is_fastest?: boolean;
+  is_most_comfortable?: boolean;
+  error?: string;
+}
+
+export interface BestDepartureResult {
+  boat: OrcBoat;
+  options: BestDepartureOption[];
+}

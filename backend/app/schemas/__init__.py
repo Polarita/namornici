@@ -733,3 +733,17 @@ class AutorouteResponse(BaseModel):
     land_legs: List[int] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class BestDepartureRequest(BaseModel):
+    waypoints: List[WaypointIn] = Field(..., min_length=2, max_length=15)
+    boat_id: Optional[int] = None
+    pace: float = Field(default=1.0, ge=0.5, le=1.2)
+    depart_utc: Optional[datetime] = None
+    min_depth_m: Optional[float] = Field(default=None, ge=0.0, le=30.0)
+    tack_penalty_sec: int = Field(default=60, ge=0, le=600)
+    motor_speed_kn: float = Field(default=5.5, ge=0.0, le=15.0)
+    motor_wind_kn: float = Field(default=4.0, ge=0.0, le=20.0)
+    max_wind_kn: float = Field(default=35.0, ge=10.0, le=60.0)
+    max_waves_m: float = Field(default=3.5, ge=0.5, le=10.0)
+    offsets_hours: List[float] = Field(default_factory=lambda: [0, 3, 6, 12, 24], max_length=6)

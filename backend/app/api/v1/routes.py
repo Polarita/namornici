@@ -16,6 +16,7 @@ from app.models import Logbook, PlannedRoute, RouteWaypoint, Vessel
 from app.schemas import (
     AutorouteRequest,
     AutorouteResponse,
+    BestDepartureRequest,
     PlannedRouteCreate,
     PlannedRouteResponse,
     PlannedRouteUpdate,
@@ -30,6 +31,7 @@ from app.services.route_service import (
 )
 from app.services.routing_providers import (
     RoutingProviderUnavailableError,
+    WeatherRoutingProvider,
     get_routing_provider,
     list_routing_providers,
 )
@@ -216,12 +218,15 @@ async def compute_autoroute(
         raise HTTPException(400, str(exc))
 
     wp_dicts = [w.model_dump() for w in req.waypoints]
+    opts = dict(req.options or {})
+    if req.planned_departure_at is not None and not opts.get("depart_utc"):
+        opts["depart_utc"] = _to_naive_utc(req.planned_departure_at).isoformat() + "Z"
     try:
         result = await provider.compute_route(
             wp_dicts,
             shore_buffer_nm=req.shore_buffer_nm,
             canals=req.canals,
-            options=req.options,
+            options=opts,
         )
     except RoutingProviderUnavailableError as exc:
         raise HTTPException(503, str(exc))
@@ -234,13 +239,15 @@ async def compute_autoroute(
         req.planned_departure_at,
         leg_distances_override=result.get("leg_distances_nm"),
     )
+    polar_dur = result.get("estimated_duration_hours")
+    est_dur = round(float(polar_dur), 2) if polar_dur else round(
+        float(result.get("total_distance_nm", total_dist)) / max(0.5, float(req.avg_speed_kn or 5.5)), 2
+    )
     return {
         "engine": result["engine"],
         "geometry_coordinates": result["geometry_coordinates"],
         "total_distance_nm": result.get("total_distance_nm", total_dist),
-        "estimated_duration_hours": round(
-            float(result.get("total_distance_nm", total_dist)) / max(0.5, float(req.avg_speed_kn or 5.5)), 2
-        ),
+        "estimated_duration_hours": est_dur,
         "legs": legs,
         "land_legs": result.get("land_legs", []),
         "warnings": result.get("warnings", []),
@@ -270,6 +277,51 @@ async def import_gpx(
         "estimated_duration_hours": total_hours,
         "downsampled": downsampled,
     }
+
+
+
+
+@router.get("/polars")
+async def search_polars(
+    q: str = "",
+    limit: int = 25,
+    current_user=Depends(get_current_user),
+):
+    provider = get_routing_provider("weather")
+    if not isinstance(provider, WeatherRoutingProvider):
+        raise HTTPException(503, "Weather router provider not registered")
+    try:
+        return await provider.search_boats(query=q, limit=limit)
+    except RoutingProviderUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+
+
+@router.post("/best-departure")
+async def compute_best_departure(
+    req: BestDepartureRequest,
+    current_user=Depends(get_current_user),
+):
+    provider = get_routing_provider("weather")
+    if not isinstance(provider, WeatherRoutingProvider):
+        raise HTTPException(503, "Weather router provider not registered")
+    opts = {
+        "boat_id": req.boat_id,
+        "pace": req.pace,
+        "depart_utc": (_to_naive_utc(req.depart_utc).isoformat() + "Z") if req.depart_utc else None,
+        "min_depth_m": req.min_depth_m,
+        "tack_penalty_sec": req.tack_penalty_sec,
+        "motor_speed_kn": req.motor_speed_kn,
+        "motor_wind_kn": req.motor_wind_kn,
+        "max_wind_kn": req.max_wind_kn,
+        "max_waves_m": req.max_waves_m,
+        "offsets_hours": req.offsets_hours,
+    }
+    try:
+        return await provider.best_departure([w.model_dump() for w in req.waypoints], options=opts)
+    except RoutingProviderUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.get("/public/logbook/{logbook_id}", response_model=List[PlannedRouteResponse])
