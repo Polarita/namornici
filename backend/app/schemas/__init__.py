@@ -892,7 +892,7 @@ class VideoRecapRequest(BaseModel):
 
 class HardwareTrackerProvisionRequest(BaseModel):
     imei: str = Field(..., min_length=15, max_length=24)
-    model: str = Field(default="Teltonika FMC234", max_length=64)
+    model: str = Field(default="Teltonika ATC700", max_length=64)
     label: Optional[str] = Field(None, max_length=120)
 
 
@@ -960,6 +960,6 @@ class IoTGatewayRecord(BaseModel):
 
 
 class IoTGatewayIngestRequest(BaseModel):
-    imei: str = Field(..., min_length=15, max_length=24)
+    imei: str = Field(..., min_length=10, max_length=24)
     protocol: str = Field(default="codec8e", max_length=32)
     records: List[IoTGatewayRecord] = Field(default_factory=list, max_length=200)

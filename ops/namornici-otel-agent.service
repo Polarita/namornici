@@ -1,0 +1,32 @@
+[Unit]
+Description=Namornici Lightweight OTLP Telemetry Agent (Polarita Monitoring 2027)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/namornici-otel-agent.py
+Environment=OTLP_ENDPOINT=http://100.115.98.11:4318
+Environment=OTLP_METRICS_INTERVAL=30
+Environment=OTLP_TRACES_INTERVAL=60
+Environment=BACKUP_DIR=/srv/backups/daily
+Environment=CURSOR_FILE=/var/lib/namornici-otel/cursor
+Environment=BRIDGE_SOCKET=/run/logbook-agy-bridge/bridge.sock
+User=wwwenda
+Group=ubuntu
+SupplementaryGroups=systemd-journal
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=namornici-otel
+ReadOnlyPaths=/srv/backups/daily /run/logbook-agy-bridge
+MemoryMax=96M
+TasksMax=32
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

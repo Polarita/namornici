@@ -40,10 +40,12 @@ router = APIRouter()
 _ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
-def _normalize_imei(raw: str) -> str:
+def _normalize_imei(raw: str, allow_short: bool = False) -> str:
     digits = re.sub(r"[\s-]+", "", str(raw or ""))
-    if not re.fullmatch(r"\d{15}", digits):
-        raise HTTPException(status_code=400, detail="IMEI musí obsahovat přesně 15 číslic.")
+    pat = r"\d{10,15}" if allow_short else r"\d{15}"
+    if not re.fullmatch(pat, digits):
+        msg = "IMEI / Device ID musí obsahovat 10 až 15 číslic." if allow_short else "IMEI musí obsahovat přesně 15 číslic."
+        raise HTTPException(status_code=400, detail=msg)
     return digits
 
 
@@ -66,7 +68,7 @@ def _serialize(db: Session, t: HardwareTracker) -> HardwareTrackerResponse:
     return HardwareTrackerResponse(
         id=t.id,
         imei=t.imei,
-        model=t.model or "Teltonika FMC234",
+        model=t.model or "Teltonika ATC700",
         label=t.label,
         owner_id=t.owner_id,
         vessel_id=t.vessel_id,
@@ -112,7 +114,7 @@ def provision_tracker(
     if tracker is None:
         tracker = HardwareTracker(
             imei=imei,
-            model=(data.model or "Teltonika FMC234").strip()[:64],
+            model=(data.model or "Teltonika ATC700").strip()[:64],
             label=data.label.strip()[:120] if data.label else None,
             claim_code_hash=claim_hash,
             is_enabled=True,
@@ -121,7 +123,7 @@ def provision_tracker(
         )
         db.add(tracker)
     else:
-        tracker.model = (data.model or tracker.model or "Teltonika FMC234").strip()[:64]
+        tracker.model = (data.model or tracker.model or "Teltonika ATC700").strip()[:64]
         if data.label is not None:
             tracker.label = data.label.strip()[:120] or None
         tracker.claim_code_hash = claim_hash
@@ -240,10 +242,17 @@ async def ingest_from_gateway(
     if not x_iot_gateway_key or not hmac.compare_digest(x_iot_gateway_key.strip(), expected.strip()):
         raise HTTPException(status_code=401, detail="Invalid gateway key")
 
-    imei = _normalize_imei(payload.imei)
+    imei = _normalize_imei(payload.imei, allow_short=True)
     tracker = db.execute(
         select(HardwareTracker).where(HardwareTracker.imei == imei)
     ).scalar_one_or_none()
+    if tracker is None and len(imei) == 10:
+        candidates = [
+            t for t in db.execute(select(HardwareTracker).where(HardwareTracker.is_enabled.is_(True))).scalars().all()
+            if t.imei and len(t.imei) == 15 and (t.imei[4:14] == imei or t.imei.endswith(imei))
+        ]
+        if len(candidates) == 1:
+            tracker = candidates[0]
     if tracker is None or not tracker.is_enabled or not tracker.vessel_id:
         return {"accepted": 0, "status": "unassigned"}
 
@@ -306,7 +315,7 @@ async def ingest_from_gateway(
                 "temperature_c": rec.ble_temp_c,
             },
             timestamp=ts,
-            source="teltonika",
+            source=payload.protocol[:20],
         )
         if snap is not None:
             publish_telemetry_snapshot(snap)

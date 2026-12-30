@@ -49,7 +49,7 @@ export default function HardwareTrackersPanel({
   // Admin provisioning
   const [adminOpen, setAdminOpen] = useState(false);
   const [provImei, setProvImei] = useState('');
-  const [provModel, setProvModel] = useState('Teltonika FMC234');
+  const [provModel, setProvModel] = useState('Teltonika ATC700');
   const [provLabel, setProvLabel] = useState('');
   const [provBusy, setProvBusy] = useState(false);
   const [provResult, setProvResult] = useState<HardwareTrackerProvisionResult | null>(null);
@@ -146,7 +146,7 @@ export default function HardwareTrackersPanel({
       const res = await iotApi.provision(
         {
           imei: provImei.trim(),
-          model: provModel.trim() || 'Teltonika FMC234',
+          model: provModel.trim() || 'Teltonika ATC700',
           label: provLabel.trim() || undefined,
         },
         token,
@@ -189,7 +189,7 @@ export default function HardwareTrackersPanel({
     <div className="space-y-3 border-t border-slate-700 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-          🛰️ Polarita HW Trackery (Teltonika Codec 8/8E · TCP :5027)
+          🛰️ Polarita HW Trackery (Teltonika Codec 8/8E · H02 · GT06 · TCP :5027)
         </p>
         <span className="text-[10px] font-mono text-slate-400">
           Zero-Touch QR / IMEI
@@ -212,7 +212,7 @@ export default function HardwareTrackersPanel({
         <p className="text-[11px] text-slate-400">Načítám HW trackery…</p>
       ) : trackers.length === 0 ? (
         <p className="text-[11px] text-slate-400 bg-slate-900/50 border border-slate-800 rounded-lg p-2.5">
-          Zatím nemáte spárovaný žádný hardwarový tracker Polarita (FMC234 / FMM230 / Oyster3).
+          Zatím nemáte spárovaný žádný hardwarový tracker Polarita (Teltonika ATC700 / ATC774 / FMC234, SinoTrack H02 nebo Jimi/MiCODUS GT06).
         </p>
       ) : (
         <div className="space-y-2">
@@ -338,6 +338,27 @@ export default function HardwareTrackersPanel({
         </div>
       </form>
 
+      {/* Quick setup guide */}
+      <details className="bg-slate-950/60 border border-slate-800 rounded-lg overflow-hidden text-[11px]">
+        <summary className="px-3 py-2 cursor-pointer font-semibold text-cyan-300 hover:bg-slate-900/60 transition select-none">
+          📖 Nastavení trackeru (Teltonika ATC700 / 1NCE / H02 / GT06)
+        </summary>
+        <div className="p-3 border-t border-slate-800 space-y-2 text-slate-300 font-mono text-[10px]">
+          <div>
+            <div className="font-sans font-semibold text-amber-200 mb-0.5">Teltonika ATC700 / ATC774 / FMC234 (Codec 8 Extended)</div>
+            <div>Server: <span className="text-white">denik.namornici.online</span> · Port: <span className="text-white">5027</span> · Protocol: <span className="text-white">TCP</span> · 1NCE APN: <span className="text-white">iot.1nce.net</span></div>
+          </div>
+          <div>
+            <div className="font-sans font-semibold text-emerald-200 mb-0.5">SinoTrack H02 (ST-901L / ST-905L / ST-915L)</div>
+            <div>SMS: <code className="text-white bg-slate-900 px-1.5 py-0.5 rounded">8040000 denik.namornici.online 5027</code></div>
+          </div>
+          <div>
+            <div className="font-sans font-semibold text-sky-200 mb-0.5">Jimi LL301 / MiCODUS (GT06)</div>
+            <div>SMS: <code className="text-white bg-slate-900 px-1.5 py-0.5 rounded">SERVER,1,denik.namornici.online,5027,0#</code></div>
+          </div>
+        </div>
+      </details>
+
       {/* Admin provisioning & printable QR sticker */}
       {isAdmin && (
         <div className="bg-slate-950/60 border border-slate-800 rounded-lg overflow-hidden">
@@ -360,13 +381,18 @@ export default function HardwareTrackersPanel({
                   required
                   className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] font-mono text-slate-100"
                 />
-                <input
-                  type="text"
+                <select
                   value={provModel}
                   onChange={(e) => setProvModel(e.target.value)}
-                  placeholder="Model (Teltonika FMC234)"
                   className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded text-[11px] text-slate-100"
-                />
+                >
+                  <option value="Teltonika ATC700">Teltonika ATC700 (LTE Cat 1 · USB-C)</option>
+                  <option value="Teltonika ATC774 Rechargeable">Teltonika ATC774 Rechargeable (IP68)</option>
+                  <option value="Teltonika FMC234">Teltonika FMC234 (pevná 12V instalace)</option>
+                  <option value="Teltonika FMM230">Teltonika FMM230 (LTE Cat M1)</option>
+                  <option value="SinoTrack ST-901L/ST-905L (H02)">SinoTrack ST-901L/ST-905L (H02)</option>
+                  <option value="Jimi LL301 / MiCODUS (GT06)">Jimi LL301 / MiCODUS (GT06)</option>
+                </select>
                 <button
                   type="submit"
                   disabled={provBusy}
